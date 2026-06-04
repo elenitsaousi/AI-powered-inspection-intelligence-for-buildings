@@ -18,7 +18,14 @@ def test_report_to_defect_register(tmp_path: Path, monkeypatch):
     defects = extract_defects(pages)
     db = Database(tmp_path / "test.db")
     db.initialize()
-    report_id = db.create_report("report.txt", pages, classification)
+    content = text.encode()
+    report_id = db.create_report(
+        "report.txt",
+        pages,
+        classification,
+        original_content=content,
+        media_type="text/plain",
+    )
     db.replace_defects(report_id, defects)
     db.save_assessment(report_id, assess_report(defects))
 
@@ -29,4 +36,15 @@ def test_report_to_defect_register(tmp_path: Path, monkeypatch):
     assert stored[0]["category"] == "water_ingress"
     assert stored[0]["source_page"] == 1
     assert assessment["score"] > 0
-    assert db.get_report(report_id)["suitability"] == "inspection_report"
+    report = db.get_report(report_id)
+    assert report["suitability"] == "inspection_report"
+    assert report["original_content"] == content
+    assert report["media_type"] == "text/plain"
+
+    replacement = b"Replacement original content"
+    db.update_report_original_file(report_id, replacement, "text/plain")
+    assert db.get_report(report_id)["original_content"] == replacement
+
+    page = db.list_pages(report_id)[0]
+    db.save_page_summary(page["id"], "Cached summary")
+    assert db.list_pages(report_id)[0]["summary"] == "Cached summary"

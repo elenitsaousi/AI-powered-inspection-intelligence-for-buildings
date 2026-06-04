@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
-from building_risk.ai import answer_question, extract_defects, get_ai_provider
+from building_risk.ai import (
+    answer_question,
+    extract_defects,
+    get_ai_provider,
+    summarize_page,
+)
 from building_risk.db import Database
 from building_risk.models import Page
 from building_risk.pipeline import classify_document, extract_pages
@@ -20,10 +27,16 @@ db = Database(Path(os.getenv("DATABASE_PATH", "data/building_risk.db")))
 db.initialize()
 
 
-def process_report(name: str, content: bytes) -> int:
+def process_report(name: str, content: bytes, media_type: str) -> int:
     pages = extract_pages(name, content)
     classification = classify_document(pages)
-    report_id = db.create_report(name, pages, classification)
+    report_id = db.create_report(
+        name,
+        pages,
+        classification,
+        original_content=content,
+        media_type=media_type,
+    )
     defects = (
         extract_defects(pages)
         if classification.suitability != "out_of_scope"
@@ -63,7 +76,9 @@ with st.sidebar:
     if uploaded and st.button("Process report", type="primary", use_container_width=True):
         with st.spinner("Extracting pages, defects, and risk signals..."):
             try:
-                report_id = process_report(uploaded.name, uploaded.getvalue())
+                report_id = process_report(
+                    uploaded.name, uploaded.getvalue(), uploaded.type or ""
+                )
                 st.session_state["report_id"] = report_id
                 st.success("Report processed")
             except Exception as exc:
@@ -169,7 +184,56 @@ with review_tab:
     pages = db.list_pages(report_id)
     page_number = st.selectbox("Page", [page["page_number"] for page in pages])
     page = next(page for page in pages if page["page_number"] == page_number)
-    st.text_area("Extracted page text", page["text"], height=500, disabled=True)
+    left, right = st.columns([1, 1.35], gap="large")
+    with left:
+        st.subheader(f"Page {page_number} summary")
+        page_summary = page["summary"]
+        if not page_summary:
+            with st.spinner("Summarizing selected page..."):
+                page_summary = summarize_page(
+                    Page(page_number=page["page_number"], text=page["text"])
+                )
+                db.save_page_summary(page["id"], page_summary)
+        st.markdown(page_summary)
+        with st.expander("Extracted text"):
+            st.text_area(
+                "Page text",
+                page["text"],
+                height=360,
+                disabled=True,
+                label_visibility="collapsed",
+            )
+
+    with right:
+        st.subheader("Original document")
+        original_content = report["original_content"]
+        if not original_content:
+            st.info(
+                "The original file was not stored for this older report. Re-upload it "
+                "to enable the synchronized document preview."
+            )
+        elif report["media_type"] == "application/pdf" or report["name"].lower().endswith(
+            ".pdf"
+        ):
+            encoded_pdf = base64.b64encode(original_content).decode("ascii")
+            components.html(
+                (
+                    "<iframe "
+                    f'src="data:application/pdf;base64,{encoded_pdf}'
+                    f'#page={page_number}&view=FitH" '
+                    'width="100%" height="680" style="border:1px solid #444;'
+                    'border-radius:8px;"></iframe>'
+                ),
+                height=700,
+            )
+        else:
+            st.text_area(
+                "Original text file",
+                original_content.decode("utf-8", errors="replace"),
+                height=650,
+                disabled=True,
+                label_visibility="collapsed",
+            )
 
 with ask_tab:
     question = st.text_input(

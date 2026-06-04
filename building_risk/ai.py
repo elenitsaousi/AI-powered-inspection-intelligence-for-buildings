@@ -35,6 +35,12 @@ ANSWER_INSTRUCTIONS = (
     "state uncertainty, and do not make compliance determinations."
 )
 
+SUMMARY_INSTRUCTIONS = (
+    "Summarize the supplied report page in 3 to 5 concise bullet points. State only "
+    "what is present on the page, preserve important technical terms, and do not "
+    "invent conclusions."
+)
+
 
 def get_ai_provider() -> str:
     provider = os.getenv("AI_PROVIDER", "ollama").strip().lower()
@@ -213,6 +219,57 @@ def answer_question(question: str, report_id: int, db: Database) -> Answer:
         ),
         citations=citations,
     )
+
+
+def summarize_page(page: Page) -> str:
+    provider = get_ai_provider()
+    if provider == "ollama":
+        try:
+            return _limit_summary(
+                _ollama_chat(
+                    messages=[
+                        {"role": "system", "content": SUMMARY_INSTRUCTIONS},
+                        {
+                            "role": "user",
+                            "content": f"[PAGE {page.page_number}]\n{page.text[:20_000]}",
+                        },
+                    ]
+                )
+            )
+        except Exception:
+            pass
+    elif provider == "openai" and os.getenv("OPENAI_API_KEY"):
+        try:
+            from openai import OpenAI
+
+            response = OpenAI().responses.create(
+                model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                instructions=SUMMARY_INSTRUCTIONS,
+                input=f"[PAGE {page.page_number}]\n{page.text[:20_000]}",
+            )
+            return _limit_summary(response.output_text)
+        except Exception:
+            pass
+    return _summarize_with_rules(page.text)
+
+
+def _limit_summary(summary: str) -> str:
+    lines = [line.strip() for line in summary.splitlines() if line.strip()]
+    bullet_lines = [line for line in lines if line.startswith(("-", "*"))]
+    if len(bullet_lines) > 5:
+        return "\n".join(bullet_lines[:5])
+    return summary.strip()
+
+
+def _summarize_with_rules(text: str) -> str:
+    sentences = [
+        sentence.strip()
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text)
+        if len(sentence.strip()) > 20
+    ]
+    if not sentences:
+        return "No readable page content was available to summarize."
+    return "\n".join(f"- {sentence[:300]}" for sentence in sentences[:4])
 
 
 def _answer_with_ollama(question: str, citations: list[Citation]) -> Answer:

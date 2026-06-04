@@ -27,6 +27,8 @@ class Database:
                     name TEXT NOT NULL,
                     suitability TEXT NOT NULL DEFAULT 'uncertain',
                     suitability_reason TEXT NOT NULL DEFAULT '',
+                    media_type TEXT NOT NULL DEFAULT '',
+                    original_content BLOB,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS report_pages (
@@ -34,6 +36,7 @@ class Database:
                     report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
                     page_number INTEGER NOT NULL,
                     text TEXT NOT NULL,
+                    summary TEXT,
                     UNIQUE(report_id, page_number)
                 );
                 CREATE VIRTUAL TABLE IF NOT EXISTS report_pages_fts USING fts5(
@@ -62,6 +65,8 @@ class Database:
                 """
             )
             self._ensure_report_classification_columns(connection)
+            self._ensure_original_file_columns(connection)
+            self._ensure_page_summary_column(connection)
 
     def _ensure_report_classification_columns(
         self, connection: sqlite3.Connection
@@ -81,20 +86,49 @@ class Database:
                 "DEFAULT ''"
             )
 
+    def _ensure_original_file_columns(self, connection: sqlite3.Connection) -> None:
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(reports)").fetchall()
+        }
+        if "media_type" not in columns:
+            connection.execute(
+                "ALTER TABLE reports ADD COLUMN media_type TEXT NOT NULL DEFAULT ''"
+            )
+        if "original_content" not in columns:
+            connection.execute("ALTER TABLE reports ADD COLUMN original_content BLOB")
+
+    def _ensure_page_summary_column(self, connection: sqlite3.Connection) -> None:
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(report_pages)").fetchall()
+        }
+        if "summary" not in columns:
+            connection.execute("ALTER TABLE report_pages ADD COLUMN summary TEXT")
+
     def create_report(
         self,
         name: str,
         pages: list[Page],
         classification: DocumentClassification | None = None,
+        original_content: bytes | None = None,
+        media_type: str = "",
     ) -> int:
         classification = classification or DocumentClassification(
             suitability="uncertain", reason=""
         )
         with self.connect() as connection:
             cursor = connection.execute(
-                "INSERT INTO reports(name, suitability, suitability_reason) "
-                "VALUES (?, ?, ?)",
-                (name, classification.suitability, classification.reason),
+                "INSERT INTO reports("
+                "name, suitability, suitability_reason, media_type, original_content"
+                ") VALUES (?, ?, ?, ?, ?)",
+                (
+                    name,
+                    classification.suitability,
+                    classification.reason,
+                    media_type,
+                    original_content,
+                ),
             )
             report_id = int(cursor.lastrowid)
             for page in pages:
@@ -173,12 +207,27 @@ class Database:
                 (classification.suitability, classification.reason, report_id),
             )
 
+    def update_report_original_file(
+        self, report_id: int, original_content: bytes, media_type: str
+    ) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE reports SET original_content = ?, media_type = ? WHERE id = ?",
+                (original_content, media_type, report_id),
+            )
+
     def list_pages(self, report_id: int) -> list[sqlite3.Row]:
         with self.connect() as connection:
             return connection.execute(
                 "SELECT * FROM report_pages WHERE report_id = ? ORDER BY page_number",
                 (report_id,),
             ).fetchall()
+
+    def save_page_summary(self, page_id: int, summary: str) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE report_pages SET summary = ? WHERE id = ?", (summary, page_id)
+            )
 
     def list_defects(self, report_id: int) -> list[sqlite3.Row]:
         with self.connect() as connection:

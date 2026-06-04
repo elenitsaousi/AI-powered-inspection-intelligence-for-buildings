@@ -26,6 +26,7 @@ layer makes that information easier to search, compare, and reuse.
 - Extract defect category, location, severity, action, page, quote, and confidence.
 - Store reports, pages, defects, review status, and risk assessments in SQLite.
 - Search report text with SQLite FTS5 and answer questions with citations.
+- Review a selected page with a cached AI summary beside the original uploaded file.
 - Confirm or reject extracted defects in the UI.
 - Explain the rule-based review priority score.
 
@@ -122,6 +123,8 @@ intended to structure. Their content is not redistributed in this repository.
   but a local failure never silently sends report data to a cloud provider.
 - **Pre-extraction suitability check:** proposals and administrative documents are
   stored for review but are not assigned a misleading building risk score.
+- **Original file stored in SQLite:** the MVP can synchronize extracted page text and
+  summaries with the uploaded PDF or text file without a separate object store.
 - **Structured LLM output plus validation:** source quotes are accepted only when
   they occur on the claimed page, reducing unsupported extractions.
 - **Rules for priority scoring:** the score is explainable and testable. It is a
