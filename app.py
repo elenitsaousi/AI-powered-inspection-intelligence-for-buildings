@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 from dotenv import load_dotenv
 
-from building_risk.ai import answer_question, extract_defects
+from building_risk.ai import answer_question, extract_defects, get_ai_provider
 from building_risk.db import Database
 from building_risk.pipeline import extract_pages
 from building_risk.risk import assess_report
@@ -51,6 +51,7 @@ st.caption(
 
 with st.sidebar:
     st.header("Reports")
+    st.caption(f"AI provider: `{get_ai_provider()}`")
     uploaded = st.file_uploader("Upload a PDF or text report", type=["pdf", "txt"])
     if uploaded and st.button("Process report", type="primary", use_container_width=True):
         with st.spinner("Extracting pages, defects, and risk signals..."):
@@ -153,4 +154,3 @@ with ask_tab:
             st.markdown("**Sources**")
             for citation in answer.citations:
                 st.write(f"- Page {citation.page}: {citation.quote}")
-

@@ -8,6 +8,7 @@ def make_defect(category: str, severity: str) -> Defect:
         description="Observed defect.",
         location="Roof",
         severity=severity,
+        recommended_action="Review the defect.",
         source_page=1,
         source_quote="Observed defect.",
     )
@@ -24,4 +25,3 @@ def test_assessment_is_explainable_and_bounded():
     assert assessment.score == 100
     assert assessment.priority == "critical"
     assert len(assessment.reasons) == 2
-

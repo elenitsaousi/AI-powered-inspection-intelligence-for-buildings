@@ -39,7 +39,7 @@ page extraction and cleaning
       +------> SQLite report_pages + FTS5 retrieval
       |
       v
-LLM structured extraction (optional) / deterministic fallback
+local Ollama structured extraction / optional OpenAI / deterministic fallback
       |
       v
 SQLite defect register --> transparent risk rules --> Streamlit review UI
@@ -52,6 +52,14 @@ retrieval before choosing a search architecture.
 
 ## Run Locally
 
+Install [Ollama](https://ollama.com/) and download the default local model:
+
+```bash
+ollama pull qwen2.5:7b-instruct
+```
+
+Then run the application:
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate
@@ -62,10 +70,23 @@ streamlit run app.py
 
 Upload `data/sample_condition_report.txt` for a quick demo.
 
-When `OPENAI_API_KEY` is set, the app uses OpenAI Structured Outputs for defect
-extraction and the Responses API for grounded answers. Without a key, it uses a
-limited deterministic extractor and still demonstrates the full review workflow.
-The default model can be changed with `OPENAI_MODEL`.
+The default `AI_PROVIDER=ollama` processes report text locally through Ollama's
+`/api/chat` endpoint. Ollama receives a Pydantic JSON Schema for defect extraction,
+and its response is validated before storage. Configure the local endpoint and model
+with `OLLAMA_BASE_URL` and `OLLAMA_MODEL`. See the official
+[Ollama Structured Outputs documentation](https://docs.ollama.com/capabilities/structured-outputs)
+and the [qwen2.5:7b-instruct model page](https://ollama.com/library/qwen2.5%3A7b-instruct).
+
+The provider is explicit to prevent accidental cloud processing or cost:
+
+```env
+AI_PROVIDER=ollama  # local model, default
+AI_PROVIDER=openai  # requires OPENAI_API_KEY and API billing
+AI_PROVIDER=rules   # no LLM; limited deterministic demo mode
+```
+
+If the selected LLM is unavailable or returns an invalid response, the app falls
+back to the deterministic extractor so the review workflow remains usable.
 
 ## Data Sources
 
@@ -90,6 +111,10 @@ intended to structure. Their content is not redistributed in this repository.
 - **SQLite instead of a data platform:** appropriate for one-user MVP scale and easy
   to inspect during review.
 - **FTS5 instead of ChromaDB:** simpler, deterministic retrieval for small reports.
+- **Ollama by default:** local processing is a better starting point for potentially
+  confidential inspection reports and does not require API billing.
+- **Explicit provider selection:** OpenAI remains available for accuracy comparison,
+  but a local failure never silently sends report data to a cloud provider.
 - **Structured LLM output plus validation:** source quotes are accepted only when
   they occur on the claimed page, reducing unsupported extractions.
 - **Rules for priority scoring:** the score is explainable and testable. It is a
@@ -104,7 +129,8 @@ The system can miss defects, merge observations, assign the wrong category, or
 overstate severity. Report wording alone may not contain enough information to judge
 risk. Inspectors must review the source evidence and can confirm or reject each
 extraction. Answers are limited to retrieved report text and should not be treated as
-professional advice.
+professional advice. Local model quality and latency depend on the selected Ollama
+model and the reviewer's RAM, CPU, and GPU.
 
 ## Evaluation Plan
 
@@ -133,6 +159,7 @@ Replace before production:
 
 - Streamlit UI;
 - rule-only fallback extraction;
+- reliance on a single unbenchmarked LLM provider or model;
 - process-local report processing;
 - report-level FTS-only retrieval;
 - local file database and environment-based secrets.
@@ -159,4 +186,3 @@ tests/                 focused unit and workflow tests
 ```bash
 pytest
 ```
-

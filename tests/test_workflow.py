@@ -8,6 +8,7 @@ from building_risk.risk import assess_report
 
 def test_report_to_defect_register(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("AI_PROVIDER", "rules")
     text = (
         "Significant water infiltration was observed at the roof membrane. "
         "Urgent repair is recommended."
@@ -27,4 +28,3 @@ def test_report_to_defect_register(tmp_path: Path, monkeypatch):
     assert stored[0]["category"] == "water_ingress"
     assert stored[0]["source_page"] == 1
     assert assessment["score"] > 0
-

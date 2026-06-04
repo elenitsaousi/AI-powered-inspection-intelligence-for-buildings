@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 import re
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from building_risk.db import Database
 from building_risk.models import Answer, Citation, Defect, DefectList, Page
@@ -21,9 +24,34 @@ SEVERITY_WORDS = {
     "low": ("minor", "monitor", "cosmetic"),
 }
 
+EXTRACTION_INSTRUCTIONS = (
+    "Extract only explicitly stated building defects. Preserve a short verbatim "
+    "source quote, page number, location, recommended action, and cautious severity. "
+    "Do not invent missing facts."
+)
+
+ANSWER_INSTRUCTIONS = (
+    "Answer only from the supplied report evidence. Cite pages in square brackets, "
+    "state uncertainty, and do not make compliance determinations."
+)
+
+
+def get_ai_provider() -> str:
+    provider = os.getenv("AI_PROVIDER", "ollama").strip().lower()
+    if provider not in {"ollama", "openai", "rules"}:
+        raise ValueError("AI_PROVIDER must be one of: ollama, openai, rules")
+    return provider
+
 
 def extract_defects(pages: list[Page]) -> list[Defect]:
-    if os.getenv("OPENAI_API_KEY"):
+    provider = get_ai_provider()
+    if provider == "ollama":
+        try:
+            return _extract_with_ollama(pages)
+        except Exception:
+            # The deterministic path keeps the review workflow available if Ollama fails.
+            pass
+    elif provider == "openai" and os.getenv("OPENAI_API_KEY"):
         try:
             return _extract_with_openai(pages)
         except Exception:
@@ -32,24 +60,34 @@ def extract_defects(pages: list[Page]) -> list[Defect]:
     return _extract_with_rules(pages)
 
 
+def _extract_with_ollama(pages: list[Page]) -> list[Defect]:
+    report_text = _report_text(pages)
+    content = _ollama_chat(
+        messages=[
+            {"role": "system", "content": EXTRACTION_INSTRUCTIONS},
+            {
+                "role": "user",
+                "content": (
+                    "Return JSON matching this schema:\n"
+                    f"{json.dumps(DefectList.model_json_schema())}"
+                    f"\n\nReport:\n{report_text}"
+                ),
+            },
+        ],
+        response_format=DefectList.model_json_schema(),
+    )
+    return _validated_defects(DefectList.model_validate_json(content).defects, pages)
+
+
 def _extract_with_openai(pages: list[Page]) -> list[Defect]:
     from openai import OpenAI
 
     client = OpenAI()
-    report_text = "\n\n".join(
-        f"[PAGE {page.page_number}]\n{page.text}" for page in pages
-    )
+    report_text = _report_text(pages)
     completion = client.chat.completions.parse(
         model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
         messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Extract only explicitly stated building defects. Preserve a short "
-                    "verbatim source quote, page number, location, recommended action, "
-                    "and cautious severity. Do not invent missing facts."
-                ),
-            },
+            {"role": "system", "content": EXTRACTION_INSTRUCTIONS},
             {"role": "user", "content": report_text[:100_000]},
         ],
         response_format=DefectList,
@@ -57,12 +95,31 @@ def _extract_with_openai(pages: list[Page]) -> list[Defect]:
     parsed = completion.choices[0].message.parsed
     if not parsed:
         return []
+    return _validated_defects(parsed.defects, pages)
+
+
+def _report_text(pages: list[Page]) -> str:
+    return "\n\n".join(f"[PAGE {page.page_number}]\n{page.text}" for page in pages)[
+        :100_000
+    ]
+
+
+def _validated_defects(defects: list[Defect], pages: list[Page]) -> list[Defect]:
+    page_text = {
+        page.page_number: _normalize_evidence(page.text)
+        for page in pages
+    }
     valid = []
-    page_text = {page.page_number: page.text for page in pages}
-    for defect in parsed.defects:
-        if defect.source_quote in page_text.get(defect.source_page, ""):
+    for defect in defects:
+        if _normalize_evidence(defect.source_quote) in page_text.get(
+            defect.source_page, ""
+        ):
             valid.append(defect)
     return valid
+
+
+def _normalize_evidence(text: str) -> str:
+    return " ".join(text.split())
 
 
 def _extract_with_rules(pages: list[Page]) -> list[Defect]:
@@ -138,7 +195,13 @@ def answer_question(question: str, report_id: int, db: Database) -> Answer:
         Citation(page=row["page_number"], quote=_best_quote(row["text"], question))
         for row in pages
     ]
-    if os.getenv("OPENAI_API_KEY"):
+    provider = get_ai_provider()
+    if provider == "ollama":
+        try:
+            return _answer_with_ollama(question, citations)
+        except Exception:
+            pass
+    elif provider == "openai" and os.getenv("OPENAI_API_KEY"):
         try:
             return _answer_with_openai(question, citations)
         except Exception:
@@ -152,21 +215,63 @@ def answer_question(question: str, report_id: int, db: Database) -> Answer:
     )
 
 
+def _answer_with_ollama(question: str, citations: list[Citation]) -> Answer:
+    context = _citation_context(citations)
+    content = _ollama_chat(
+        messages=[
+            {"role": "system", "content": ANSWER_INSTRUCTIONS},
+            {"role": "user", "content": f"Question: {question}\n\nEvidence:\n{context}"},
+        ]
+    )
+    return Answer(text=content, citations=citations)
+
+
 def _answer_with_openai(question: str, citations: list[Citation]) -> Answer:
     from openai import OpenAI
 
-    context = "\n\n".join(
-        f"[PAGE {item.page}] {item.quote}" for item in citations
-    )
+    context = _citation_context(citations)
     response = OpenAI().responses.create(
         model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        instructions=(
-            "Answer only from the supplied report evidence. Cite pages in square "
-            "brackets, state uncertainty, and do not make compliance determinations."
-        ),
+        instructions=ANSWER_INSTRUCTIONS,
         input=f"Question: {question}\n\nEvidence:\n{context}",
     )
     return Answer(text=response.output_text, citations=citations)
+
+
+def _citation_context(citations: list[Citation]) -> str:
+    return "\n\n".join(f"[PAGE {item.page}] {item.quote}" for item in citations)
+
+
+def _ollama_chat(
+    messages: list[dict[str, str]], response_format: dict | None = None
+) -> str:
+    base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+    payload: dict = {
+        "model": os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct"),
+        "messages": messages,
+        "stream": False,
+        "options": {"temperature": 0},
+    }
+    if response_format:
+        payload["format"] = response_format
+
+    request = Request(
+        f"{base_url}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    timeout = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Ollama request failed: {exc}") from exc
+
+    content = body.get("message", {}).get("content")
+    if not content:
+        raise RuntimeError("Ollama returned an empty response.")
+    return content
 
 
 def _best_quote(text: str, question: str) -> str:

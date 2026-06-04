@@ -5,6 +5,14 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Severity = Literal["low", "medium", "high", "critical"]
+DefectCategory = Literal[
+    "structural_crack",
+    "water_ingress",
+    "corrosion",
+    "concrete_spalling",
+    "fire_safety",
+    "other",
+]
 
 
 class Page(BaseModel):
@@ -13,11 +21,11 @@ class Page(BaseModel):
 
 
 class Defect(BaseModel):
-    category: str
+    category: DefectCategory
     description: str
-    location: str = "Not stated"
+    location: str
     severity: Severity = "medium"
-    recommended_action: str = "Review during the next inspection."
+    recommended_action: str
     source_page: int
     source_quote: str
     confidence: float = Field(default=0.7, ge=0, le=1)
@@ -42,4 +50,3 @@ class Citation(BaseModel):
 class Answer(BaseModel):
     text: str
     citations: list[Citation]
-
