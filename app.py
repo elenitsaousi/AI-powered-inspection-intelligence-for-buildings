@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import html
 import os
 from pathlib import Path
 
@@ -8,30 +9,75 @@ import streamlit as st
 import streamlit.components.v1 as components
 from dotenv import load_dotenv
 
-from building_risk.ai import (
-    answer_question,
-    extract_defects,
-    get_ai_provider,
-    summarize_page,
-)
+from building_risk.ai import extract_defects, get_ai_provider, summarize_page
 from building_risk.db import Database
 from building_risk.models import Defect, Page
 from building_risk.pipeline import classify_document, extract_pages
-from building_risk.risk import (
-    assess_report,
-    insurer_signal_counts,
-    maintenance_action_queue,
-)
+from building_risk.risk import assess_report, maintenance_action_queue
 
 load_dotenv()
 
-st.set_page_config(page_title="Building Risk Intelligence", layout="wide")
+st.set_page_config(page_title="InspectIQ", page_icon="🏢", layout="wide")
 
 db = Database(Path(os.getenv("DATABASE_PATH", "data/building_risk.db")))
 db.initialize()
 
 
-def process_report(name: str, content: bytes, media_type: str) -> int:
+def apply_styles() -> None:
+    st.markdown(
+        """
+        <style>
+        [data-testid="stSidebar"] {
+            background: linear-gradient(180deg, #071a33 0%, #0b2445 100%);
+        }
+        [data-testid="stSidebar"] * { color: #f7fbff; }
+        [data-testid="stSidebar"] [role="radiogroup"] label {
+            padding: 0.55rem 0.75rem;
+            border-radius: 0.45rem;
+            margin-bottom: 0.2rem;
+        }
+        [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+            background: #1559b7;
+        }
+        [data-testid="stMetric"] {
+            border: 1px solid #e3eaf3;
+            border-radius: 0.65rem;
+            padding: 1rem;
+            background: #ffffff;
+            box-shadow: 0 1px 2px rgba(10, 35, 70, 0.04);
+        }
+        .block-container { padding-top: 2rem; max-width: 1500px; }
+        h1, h2, h3 { color: #10233f; }
+        .page-caption { color: #64748b; margin-top: -0.8rem; margin-bottom: 1.5rem; }
+        .brand-title { font-size: 1.25rem; font-weight: 700; margin-bottom: 0; }
+        .brand-subtitle { font-size: 0.72rem; color: #b8c7dc !important; }
+        .asset-manager-card {
+            margin-top: 2rem; padding: 0.8rem; border-top: 1px solid #29415f;
+            font-size: 0.85rem;
+        }
+        .dashboard-table {
+            width: 100%; border-collapse: collapse; background: #fff;
+            border: 1px solid #e3eaf3; border-radius: 0.6rem; overflow: hidden;
+        }
+        .dashboard-table th {
+            text-align: left; padding: 0.75rem; color: #64748b; font-size: 0.78rem;
+            border-bottom: 1px solid #e3eaf3; background: #f8fafc;
+        }
+        .dashboard-table td {
+            padding: 0.75rem; color: #1e293b; font-size: 0.85rem;
+            border-bottom: 1px solid #edf2f7;
+        }
+        .bar-row { margin-bottom: 0.8rem; }
+        .bar-label { font-size: 0.82rem; color: #334155; margin-bottom: 0.2rem; }
+        .bar-track { height: 0.55rem; background: #edf2f7; border-radius: 1rem; }
+        .bar-fill { height: 0.55rem; background: #2463c7; border-radius: 1rem; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def process_report(name: str, content: bytes, media_type: str, building_name: str = "") -> int:
     pages = extract_pages(name, content)
     classification = classify_document(pages)
     report_id = db.create_report(
@@ -40,31 +86,13 @@ def process_report(name: str, content: bytes, media_type: str) -> int:
         classification,
         original_content=content,
         media_type=media_type,
+        building_name=building_name,
     )
-    defects = (
-        extract_defects(pages)
-        if classification.suitability != "out_of_scope"
-        else []
-    )
+    defects = extract_defects(pages) if classification.suitability != "out_of_scope" else []
     db.replace_defects(report_id, defects)
     if classification.suitability != "out_of_scope":
-        assessment = assess_report(defects)
-        db.save_assessment(report_id, assessment)
+        db.save_assessment(report_id, assess_report(defects))
     return report_id
-
-
-def severity_badge(value: str) -> str:
-    colors = {
-        "low": "#d1fae5",
-        "medium": "#fef3c7",
-        "high": "#fed7aa",
-        "critical": "#fecaca",
-    }
-    return (
-        f"<span style='background:{colors.get(value, '#e5e7eb')};"
-        "padding:0.2rem 0.55rem;border-radius:0.5rem;font-weight:600'>"
-        f"{value.title()}</span>"
-    )
 
 
 def active_defect_models(report_id: int) -> list[Defect]:
@@ -75,162 +103,287 @@ def active_defect_models(report_id: int) -> list[Defect]:
     ]
 
 
-st.title("Building Risk Intelligence Assistant")
-st.caption(
-    "Turn technical assessment reports into a traceable defect register and a "
-    "prioritized review queue."
-)
+def report_options() -> dict[str, int]:
+    return {
+        f"{row['building_name']} · {row['name']}": row["id"]
+        for row in db.list_reports()
+    }
 
-with st.sidebar:
-    st.header("Reports")
-    st.caption(f"AI provider: `{get_ai_provider()}`")
-    role = st.radio(
-        "View as",
-        ["Asset Manager", "Insurer"],
-        horizontal=True,
-        help="Both roles use the same evidence-backed findings but prioritize different decisions.",
+
+def select_report(label: str, key: str) -> int | None:
+    options = report_options()
+    if not options:
+        st.info("No reports are available yet. Upload a building inspection report first.")
+        return None
+    labels = list(options)
+    current_id = st.session_state.get("report_id")
+    default_index = next(
+        (index for index, item in enumerate(labels) if options[item] == current_id), 0
     )
-    uploaded = st.file_uploader("Upload a PDF or text report", type=["pdf", "txt"])
-    if uploaded and st.button("Process report", type="primary", use_container_width=True):
-        with st.spinner("Extracting pages, defects, and risk signals..."):
-            try:
-                report_id = process_report(
-                    uploaded.name, uploaded.getvalue(), uploaded.type or ""
-                )
-                st.session_state["report_id"] = report_id
-                st.success("Report processed")
-            except Exception as exc:
-                st.error(str(exc))
+    selected = st.selectbox(label, labels, index=default_index, key=key)
+    report_id = options[selected]
+    st.session_state["report_id"] = report_id
+    return report_id
 
-    reports = db.list_reports()
-    if reports:
-        options = {f"{row['name']} (#{row['id']})": row["id"] for row in reports}
-        labels = list(options)
-        current = st.session_state.get("report_id", options[labels[0]])
-        default_index = next(
-            (index for index, label in enumerate(labels) if options[label] == current), 0
+
+def priority_name(score: int) -> str:
+    if score >= 75:
+        return "Critical"
+    if score >= 45:
+        return "High"
+    if score >= 20:
+        return "Medium"
+    return "Low"
+
+
+def render_table(rows: list[dict], columns: dict[str, str]) -> None:
+    if not rows:
+        st.info("No data is available yet.")
+        return
+    headers = "".join(f"<th>{html.escape(label)}</th>" for label in columns.values())
+    body = ""
+    for row in rows:
+        cells = "".join(
+            f"<td>{html.escape(str(row.get(key, '')))}</td>" for key in columns
         )
-        selected = st.selectbox("Open report", labels, index=default_index)
-        st.session_state["report_id"] = options[selected]
-
-report_id = st.session_state.get("report_id")
-if not report_id:
-    st.info(
-        "Upload a report or use `data/sample_condition_report.txt` to explore the demo."
+        body += f"<tr>{cells}</tr>"
+    st.markdown(
+        f'<table class="dashboard-table"><thead><tr>{headers}</tr></thead>'
+        f"<tbody>{body}</tbody></table>",
+        unsafe_allow_html=True,
     )
-    st.stop()
 
-report = db.get_report(report_id)
-if report["suitability"] == "uncertain" and not report["suitability_reason"]:
-    stored_pages = db.list_pages(report_id)
-    classification = classify_document(
+
+def render_defect_bars(common: list[dict]) -> None:
+    maximum = max(row["findings"] for row in common)
+    blocks = []
+    for row in common:
+        label = row["category"].replace("_", " ").title()
+        width = round(row["findings"] / maximum * 100)
+        blocks.append(
+            '<div class="bar-row">'
+            f'<div class="bar-label">{html.escape(label)} · {row["findings"]} findings</div>'
+            '<div class="bar-track">'
+            f'<div class="bar-fill" style="width:{width}%"></div>'
+            "</div></div>"
+        )
+    st.markdown("".join(blocks), unsafe_allow_html=True)
+
+
+def render_overview() -> None:
+    overview = db.portfolio_overview()
+    ranking = [dict(row) for row in db.portfolio_building_ranking()]
+    common = [dict(row) for row in db.portfolio_common_defects()]
+    average_score = (
+        round(sum(row["risk_score"] for row in ranking) / len(ranking)) if ranking else 0
+    )
+    critical_issues = sum(row["urgent_findings"] for row in ranking)
+
+    st.title("Portfolio Overview")
+    st.markdown(
+        '<div class="page-caption">Real-time overview of your building portfolio health</div>',
+        unsafe_allow_html=True,
+    )
+
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Total Buildings", overview["buildings"])
+    col2.metric("Total Reports", overview["reports"])
+    col3.metric("Critical Issues", critical_issues)
+    col4.metric("Average Risk Score", f"{average_score}/100")
+
+    left, right = st.columns([1.7, 1], gap="large")
+    with left:
+        st.subheader("Building Risk Overview")
+        if ranking:
+            table = [
+                {
+                    "Building": row["building_name"],
+                    "Risk Score": row["risk_score"],
+                    "Risk Level": priority_name(row["risk_score"]),
+                    "Open Findings": row["open_findings"],
+                    "Urgent Issues": row["urgent_findings"],
+                }
+                for row in ranking
+            ]
+            render_table(
+                table,
+                {
+                    "Building": "Building",
+                    "Risk Score": "Risk Score",
+                    "Risk Level": "Risk Level",
+                    "Open Findings": "Open Findings",
+                    "Urgent Issues": "Urgent Issues",
+                },
+            )
+        else:
+            st.info("No in-scope reports have been processed yet.")
+
+    with right:
+        st.subheader("Most Common Defects")
+        if common:
+            render_defect_bars(common)
+            render_table(
+                [
+                    {
+                        "Defect": row["category"].replace("_", " ").title(),
+                        "Findings": row["findings"],
+                        "Buildings": row["buildings"],
+                    }
+                    for row in common
+                ],
+                {"Defect": "Defect", "Findings": "Findings", "Buildings": "Buildings"},
+            )
+        else:
+            st.info("No structured defects are available yet.")
+
+
+def render_buildings() -> None:
+    ranking = [dict(row) for row in db.portfolio_building_ranking()]
+    st.title("Buildings")
+    st.markdown(
+        '<div class="page-caption">Compare maintenance priorities across the portfolio</div>',
+        unsafe_allow_html=True,
+    )
+    if not ranking:
+        st.info("No buildings are available yet.")
+        return
+
+    render_table(
         [
-            Page(page_number=row["page_number"], text=row["text"])
-            for row in stored_pages
-        ]
+            {
+                "Building": row["building_name"],
+                "Risk Score": row["risk_score"],
+                "Risk Level": priority_name(row["risk_score"]),
+                "Reports": row["reports"],
+                "Open Findings": row["open_findings"],
+                "Urgent Actions": row["urgent_findings"],
+            }
+            for row in ranking
+        ],
+        {
+            "Building": "Building",
+            "Risk Score": "Risk Score",
+            "Risk Level": "Risk Level",
+            "Reports": "Reports",
+            "Open Findings": "Open Findings",
+            "Urgent Actions": "Urgent Actions",
+        },
     )
-    db.update_report_classification(report_id, classification)
-    report = db.get_report(report_id)
-defects = db.list_defects(report_id)
-assessment = db.get_assessment(report_id)
-active_defects = [defect for defect in defects if defect["review_status"] != "rejected"]
 
-summary_tab, defects_tab, review_tab, ask_tab = st.tabs(
-    [
-        "Maintenance Summary" if role == "Asset Manager" else "Risk Review",
-        "Maintenance Actions" if role == "Asset Manager" else "Risk Findings",
-        "Report Review",
-        "Ask Report",
-    ]
-)
+    building = st.selectbox("Open building", [row["building_name"] for row in ranking])
+    reports = [row for row in db.list_reports() if row["building_name"] == building]
+    st.subheader(f"{building} reports")
+    render_table(
+        [
+            {
+                "Report ID": row["id"],
+                "Report": row["name"],
+                "Suitability": row["suitability"].replace("_", " ").title(),
+                "Uploaded": row["created_at"],
+            }
+            for row in reports
+        ],
+        {
+            "Report ID": "Report ID",
+            "Report": "Report",
+            "Suitability": "Suitability",
+            "Uploaded": "Uploaded",
+        },
+    )
 
-with summary_tab:
-    st.subheader(report["name"])
+
+def render_report_review(report_id: int, report: dict) -> None:
+    pages = db.list_pages(report_id)
+    page_number = st.selectbox("Page", [page["page_number"] for page in pages], key="review_page")
+    page = next(page for page in pages if page["page_number"] == page_number)
+    left, right = st.columns([1, 1.35], gap="large")
+    with left:
+        st.subheader(f"Page {page_number} Summary")
+        page_summary = page["summary"]
+        if not page_summary:
+            with st.spinner("Summarizing selected page..."):
+                page_summary = summarize_page(Page(page_number=page_number, text=page["text"]))
+                db.save_page_summary(page["id"], page_summary)
+        st.markdown(page_summary)
+    with right:
+        st.subheader("Original Document")
+        original_content = report["original_content"]
+        if not original_content:
+            st.info("Re-upload this older report to enable the synchronized preview.")
+        elif report["media_type"] == "application/pdf" or report["name"].lower().endswith(".pdf"):
+            encoded_pdf = base64.b64encode(original_content).decode("ascii")
+            components.html(
+                (
+                    "<iframe "
+                    f'src="data:application/pdf;base64,{encoded_pdf}#page={page_number}&view=FitH" '
+                    'width="100%" height="680" style="border:1px solid #d8e1ec;'
+                    'border-radius:8px;"></iframe>'
+                ),
+                height=700,
+            )
+        else:
+            st.text_area(
+                "Original text",
+                original_content.decode("utf-8", errors="replace"),
+                height=650,
+                disabled=True,
+                label_visibility="collapsed",
+            )
+
+
+def render_report_analysis(report_id: int) -> None:
+    report = dict(db.get_report(report_id))
+    defects = db.list_defects(report_id)
+    assessment = db.get_assessment(report_id)
+    action_queue = maintenance_action_queue(defects)
+
+    st.title("Report Analysis")
+    st.markdown(
+        f'<div class="page-caption">{report["building_name"]} · {report["name"]}</div>',
+        unsafe_allow_html=True,
+    )
+
     if report["suitability"] == "out_of_scope":
-        col1, col2 = st.columns(2)
-        col1.metric("Document suitability", "Out of scope")
-        col2.metric("Risk assessment", "Not assessed")
         st.warning(report["suitability_reason"])
-        st.write(
-            "Upload a building inspection report, condition assessment, or defect "
-            "report to generate a defect register."
-        )
-    elif assessment:
-        if report["suitability"] == "uncertain":
-            st.warning(report["suitability_reason"])
-        if role == "Asset Manager":
-            action_queue = maintenance_action_queue(defects)
-            urgent_count = sum(
-                defect["severity"] in {"high", "critical"} for defect in action_queue
-            )
+        return
+
+    summary_tab, defects_tab, review_tab, raw_tab = st.tabs(
+        ["Executive Summary", "Detected Defects", "Report Review", "Raw Text"]
+    )
+    with summary_tab:
+        if assessment:
             col1, col2, col3 = st.columns(3)
-            col1.metric("Maintenance priority", assessment["priority"].title())
-            col2.metric("Urgent actions", urgent_count)
-            col3.metric("Open findings", len(action_queue))
-            st.write(
-                "Use this queue to prioritize inspection follow-up and maintenance "
-                "planning from the findings in this report."
-            )
-            st.markdown("**Recommended maintenance order**")
-            if action_queue:
-                for index, defect in enumerate(action_queue[:5], start=1):
-                    st.write(
-                        f"{index}. {defect['recommended_action']} "
-                        f"({defect['location']}, {defect['severity']} severity)"
-                    )
-            else:
-                st.write("- No open maintenance actions were extracted.")
+            col1.metric("Overall Risk Score", f"{assessment['score']}/100")
+            col2.metric("Maintenance Priority", assessment["priority"].title())
+            col3.metric("Detected Defects", len(action_queue))
+            st.write(assessment["summary"])
+            st.subheader("Recommended Maintenance Order")
+            for index, defect in enumerate(action_queue[:6], start=1):
+                st.write(
+                    f"{index}. {defect['recommended_action']} "
+                    f"({defect['location']}, {defect['severity']} severity)"
+                )
             st.warning(
                 "Priorities are based on report wording and require technical review "
                 "before budget or intervention decisions."
             )
-        else:
-            signals = insurer_signal_counts(defects)
-            col1, col2, col3, col4 = st.columns(4)
-            col1.metric("Risk review score", f"{assessment['score']}/100")
-            col2.metric("Review priority", assessment["priority"].title())
-            col3.metric("Structural signals", signals["structural"])
-            col4.metric("Water / fire signals", signals["water"] + signals["fire"])
-            st.write(assessment["summary"])
-            st.markdown("**Main risk drivers**")
-            for reason in assessment["reasons"]:
-                st.write(f"- {reason}")
-            st.warning(
-                "This is a report-based review priority, not a prediction of loss "
-                "probability, an underwriting decision, or a safety determination."
-            )
 
-with defects_tab:
-    if report["suitability"] == "out_of_scope":
-        st.info("Defect extraction was skipped because this document is out of scope.")
-    elif not defects:
-        st.info("No defects were extracted from this report.")
-    rejected_defects = [
-        defect for defect in defects if defect["review_status"] == "rejected"
-    ]
-    displayed_defects = (
-        maintenance_action_queue(defects) + rejected_defects
-        if role == "Asset Manager"
-        else active_defects + rejected_defects
-    )
-    for defect in displayed_defects:
-        with st.expander(
-            f"{defect['category'].replace('_', ' ').title()} · "
-            f"{defect['location']} · {defect['severity'].title()}"
-        ):
-            left, right = st.columns([2, 1])
-            with left:
+    with defects_tab:
+        if not defects:
+            st.info("No defects were extracted from this report.")
+        for defect in action_queue + [
+            item for item in defects if item["review_status"] == "rejected"
+        ]:
+            with st.expander(
+                f"{defect['category'].replace('_', ' ').title()} · "
+                f"{defect['location']} · {defect['severity'].title()}"
+            ):
                 st.write(defect["description"])
                 st.markdown(f"**Recommended action:** {defect['recommended_action']}")
                 st.markdown(
                     f"**Evidence (page {defect['source_page']}):** "
                     f"> {defect['source_quote']}"
                 )
-            with right:
-                st.markdown(severity_badge(defect["severity"]), unsafe_allow_html=True)
-                st.write(f"Confidence: {defect['confidence']:.0%}")
-                if defect["review_status"] == "rejected":
-                    st.caption("Excluded from role-specific KPIs")
                 status = st.selectbox(
                     "Review status",
                     ["unreviewed", "confirmed", "rejected"],
@@ -241,80 +394,189 @@ with defects_tab:
                 )
                 if status != defect["review_status"]:
                     db.update_review_status(defect["id"], status)
-                    db.save_assessment(
-                        report_id, assess_report(active_defect_models(report_id))
-                    )
+                    db.save_assessment(report_id, assess_report(active_defect_models(report_id)))
                     st.rerun()
 
-with review_tab:
-    pages = db.list_pages(report_id)
-    page_number = st.selectbox("Page", [page["page_number"] for page in pages])
-    page = next(page for page in pages if page["page_number"] == page_number)
-    left, right = st.columns([1, 1.35], gap="large")
+    with review_tab:
+        render_report_review(report_id, report)
+
+    with raw_tab:
+        pages = db.list_pages(report_id)
+        page_number = st.selectbox(
+            "Page", [page["page_number"] for page in pages], key="raw_page"
+        )
+        page = next(page for page in pages if page["page_number"] == page_number)
+        st.text_area("Extracted page text", page["text"], height=600, disabled=True)
+
+
+def render_reports() -> None:
+    st.title("Reports")
+    st.markdown(
+        '<div class="page-caption">Open a processed report and review its structured findings</div>',
+        unsafe_allow_html=True,
+    )
+    report_id = select_report("Select report", "reports_select")
+    if report_id:
+        render_report_analysis(report_id)
+
+
+def render_upload_reports() -> None:
+    st.title("Upload Reports")
+    st.markdown(
+        '<div class="page-caption">Upload inspection reports and documents for analysis</div>',
+        unsafe_allow_html=True,
+    )
+    left, right = st.columns([1.5, 1], gap="large")
     with left:
-        st.subheader(f"Page {page_number} summary")
-        page_summary = page["summary"]
-        if not page_summary:
-            with st.spinner("Summarizing selected page..."):
-                page_summary = summarize_page(
-                    Page(page_number=page["page_number"], text=page["text"])
-                )
-                db.save_page_summary(page["id"], page_summary)
-        st.markdown(page_summary)
-        with st.expander("Extracted text"):
-            st.text_area(
-                "Page text",
-                page["text"],
-                height=360,
-                disabled=True,
-                label_visibility="collapsed",
+        uploaded_files = st.file_uploader(
+            "Drag and drop PDF or text reports",
+            type=["pdf", "txt"],
+            accept_multiple_files=True,
+        )
+        if uploaded_files:
+            st.caption(
+                "Building names default to filenames. Upload reports individually when "
+                "you need to provide a custom building name."
             )
+        custom_building = ""
+        if uploaded_files and len(uploaded_files) == 1:
+            custom_building = st.text_input(
+                "Building name",
+                placeholder=Path(uploaded_files[0].name).stem,
+            )
+        if uploaded_files and st.button("Process Reports", type="primary"):
+            progress = st.progress(0)
+            for index, uploaded in enumerate(uploaded_files, start=1):
+                with st.spinner(f"Processing {uploaded.name}..."):
+                    report_id = process_report(
+                        uploaded.name,
+                        uploaded.getvalue(),
+                        uploaded.type or "",
+                        building_name=custom_building.strip(),
+                    )
+                    st.session_state["report_id"] = report_id
+                progress.progress(index / len(uploaded_files))
+            st.success(f"Processed {len(uploaded_files)} report(s).")
 
     with right:
-        st.subheader("Original document")
-        original_content = report["original_content"]
-        if not original_content:
-            st.info(
-                "The original file was not stored for this older report. Re-upload it "
-                "to enable the synchronized document preview."
-            )
-        elif report["media_type"] == "application/pdf" or report["name"].lower().endswith(
-            ".pdf"
-        ):
-            encoded_pdf = base64.b64encode(original_content).decode("ascii")
-            components.html(
-                (
-                    "<iframe "
-                    f'src="data:application/pdf;base64,{encoded_pdf}'
-                    f'#page={page_number}&view=FitH" '
-                    'width="100%" height="680" style="border:1px solid #444;'
-                    'border-radius:8px;"></iframe>'
-                ),
-                height=700,
+        st.subheader("Recent Uploads")
+        reports = db.list_reports()[:8]
+        if reports:
+            render_table(
+                [
+                    {
+                        "Building": row["building_name"],
+                        "Report": row["name"],
+                        "Status": (
+                            "Out of scope"
+                            if row["suitability"] == "out_of_scope"
+                            else "Processed"
+                        ),
+                    }
+                    for row in reports
+                ],
+                {"Building": "Building", "Report": "Report", "Status": "Status"},
             )
         else:
-            st.text_area(
-                "Original text file",
-                original_content.decode("utf-8", errors="replace"),
-                height=650,
-                disabled=True,
-                label_visibility="collapsed",
+            st.info("No reports uploaded yet.")
+
+
+def portfolio_answer(question: str) -> str:
+    normalized = question.lower()
+    ranking = [dict(row) for row in db.portfolio_building_ranking()]
+    common = [dict(row) for row in db.portfolio_common_defects()]
+
+    if "common" in normalized and "defect" in normalized:
+        if not common:
+            return "No structured defects are available yet."
+        return "\n".join(
+            f"- **{row['category'].replace('_', ' ').title()}**: "
+            f"{row['findings']} finding(s) across {row['buildings']} building(s)"
+            for row in common[:8]
+        )
+    if ("urgent" in normalized or "highest" in normalized) and ranking:
+        urgent = [row for row in ranking if row["urgent_findings"] > 0] or ranking
+        return "\n".join(
+            f"{index}. **{row['building_name']}**: score {row['risk_score']}/100, "
+            f"{row['urgent_findings']} urgent action(s)"
+            for index, row in enumerate(urgent[:8], start=1)
+        )
+
+    search_query = question
+    if "mentioning" in normalized:
+        search_query = normalized.split("mentioning", 1)[1].strip(" .?")
+    results = [dict(row) for row in db.portfolio_search_reports(search_query)]
+    if results:
+        return "\n".join(
+            f"- **{row['building_name']}** · {row['name']} (report #{row['id']})"
+            for row in results
+        )
+    return (
+        "I could not find matching evidence in the in-scope report portfolio. "
+        "Try a defect term such as water infiltration, corrosion, crack, or fire."
+    )
+
+
+def render_ai_assistant() -> None:
+    st.title("AI Assistant")
+    st.markdown(
+        '<div class="page-caption">Ask questions about your building portfolio</div>',
+        unsafe_allow_html=True,
+    )
+    suggestions = [
+        "Which buildings require urgent maintenance?",
+        "What are the most common defects across the portfolio?",
+        "Show all reports mentioning water infiltration.",
+        "Which buildings have the highest risk score?",
+    ]
+    left, right = st.columns([1, 2], gap="large")
+    with left:
+        st.subheader("Suggested Questions")
+        selected = st.radio(
+            "Suggested questions",
+            suggestions,
+            label_visibility="collapsed",
+        )
+    with right:
+        question = st.text_input(
+            "Ask anything about your reports, defects, or buildings",
+            value=selected,
+        )
+        if question:
+            st.markdown(portfolio_answer(question))
+            st.caption(
+                "Answers are generated from structured findings and full-text report "
+                "search. They require human review."
             )
 
-with ask_tab:
-    question = st.text_input(
-        "Ask a question",
-        placeholder=(
-            "Which maintenance actions should be prioritized?"
-            if role == "Asset Manager"
-            else "What are the main report-based risk drivers?"
-        ),
+
+apply_styles()
+
+with st.sidebar:
+    st.markdown('<p class="brand-title">⬡ InspectIQ</p>', unsafe_allow_html=True)
+    st.markdown(
+        '<p class="brand-subtitle">Building Intelligence</p>',
+        unsafe_allow_html=True,
     )
-    if question:
-        with st.spinner("Searching report evidence..."):
-            answer = answer_question(question, report_id, db, perspective=role)
-        st.write(answer.text)
-        if answer.citations:
-            st.markdown("**Sources**")
-            for citation in answer.citations:
-                st.write(f"- Page {citation.page}: {citation.quote}")
+    st.caption(f"AI provider: {get_ai_provider()}")
+    page = st.radio(
+        "Navigation",
+        ["Overview", "Buildings", "Reports", "Upload Reports", "AI Assistant"],
+        label_visibility="collapsed",
+    )
+    st.markdown(
+        '<div class="asset-manager-card"><strong>Asset Manager</strong><br>'
+        '<span style="color:#b8c7dc">Portfolio Administrator</span></div>',
+        unsafe_allow_html=True,
+    )
+
+if page == "Overview":
+    render_overview()
+elif page == "Buildings":
+    render_buildings()
+elif page == "Reports":
+    render_reports()
+elif page == "Upload Reports":
+    render_upload_reports()
+else:
+    render_ai_assistant()

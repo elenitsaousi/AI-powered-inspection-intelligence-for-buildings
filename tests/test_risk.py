@@ -1,7 +1,6 @@
 from building_risk.models import Defect
 from building_risk.risk import (
     assess_report,
-    insurer_signal_counts,
     maintenance_action_queue,
 )
 
@@ -59,15 +58,3 @@ def test_maintenance_queue_prioritizes_open_urgent_actions():
         "fire_safety",
         "water_ingress",
     ]
-
-
-def test_insurer_signals_exclude_rejected_findings():
-    defects = [
-        {"category": "corrosion", "review_status": "confirmed"},
-        {"category": "water_ingress", "review_status": "unreviewed"},
-        {"category": "fire_safety", "review_status": "rejected"},
-    ]
-
-    counts = insurer_signal_counts(defects)
-
-    assert counts == {"structural": 1, "water": 1, "fire": 0}

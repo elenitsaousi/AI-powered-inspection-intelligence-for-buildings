@@ -25,13 +25,6 @@ SEVERITY_ORDER = {
     "low": 1,
 }
 
-INSURER_SIGNAL_CATEGORIES = {
-    "structural": {"structural_crack", "corrosion", "concrete_spalling"},
-    "water": {"water_ingress"},
-    "fire": {"fire_safety"},
-}
-
-
 def assess_report(defects: list[Defect]) -> RiskAssessment:
     if not defects:
         return RiskAssessment(
@@ -84,11 +77,3 @@ def maintenance_action_queue(defects: list[dict]) -> list[dict]:
         ),
         reverse=True,
     )
-
-
-def insurer_signal_counts(defects: list[dict]) -> dict[str, int]:
-    active = [defect for defect in defects if defect["review_status"] != "rejected"]
-    return {
-        name: sum(defect["category"] in categories for defect in active)
-        for name, categories in INSURER_SIGNAL_CATEGORIES.items()
-    }

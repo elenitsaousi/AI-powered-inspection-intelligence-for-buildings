@@ -1,28 +1,22 @@
 # Building Risk Intelligence Assistant
 
-A small inspection intelligence product that turns technical building assessment
-reports into a traceable defect register and a prioritized human review queue.
+A small building intelligence product that turns technical assessment reports into
+structured defects, searchable evidence, and portfolio-level decision support.
 
-## Problem and Users
+## Problem and User
 
-Asset managers and insurers often receive the same inspection reports, defect
-reports, technical assessments, and maintenance observations, but they use them for
-different decisions.
-
-The primary user is an **asset manager** who needs to prioritize maintenance actions,
-urgent findings, and budget discussions without losing the evidence required for a
-technical decision. The secondary user is an **insurer** who needs a consistent first
-pass over report-based risk drivers before deeper review.
+The primary user is an **asset manager** who receives inspection reports, defect
+reports, technical assessments, and maintenance observations across a building
+portfolio. They need to prioritize maintenance actions, urgent findings, and budget
+discussions without losing the evidence required for a technical decision.
 
 Building inspectors remain an important supporting user because they produce and
 validate the underlying technical findings.
 
-Both views reuse the same evidence-backed defect register. The Asset Manager view
-orders maintenance actions and highlights urgency. The Insurer view highlights
-report-based risk drivers and structural, water, and fire signals. The current MVP is
-report-level: recurring defects, cross-building comparison, loss probability, and
-underwriting recommendations require building identity, report history, and validated
-outcome data.
+The Asset Manager dashboard reuses one evidence-backed defect register to order
+maintenance actions, compare buildings, surface common defect categories, rank
+report-based review priority, and search all in-scope reports. Recurring defects and
+cost trends still require report history and normalized cost data.
 
 The product extracts explicit defects, links every defect to its source page and
 quote, applies a transparent priority score, and supports evidence-backed questions.
@@ -34,14 +28,18 @@ layer makes that information easier to search, compare, and reuse.
 
 ## Product Scope
 
+- Navigate an Asset Manager dashboard with Overview, Buildings, Reports, Upload
+  Reports, and AI Assistant workspaces.
 - Upload PDF or UTF-8 text reports.
+- Assign a building identity so multiple reports become a comparable portfolio.
 - Detect documents that are outside the building inspection domain before extraction.
 - Extract and clean page text.
 - Extract defect category, location, severity, action, page, quote, and confidence.
 - Store reports, pages, defects, review status, and risk assessments in SQLite.
 - Search report text with SQLite FTS5 and answer questions with citations.
 - Review a selected page with a cached AI summary beside the original uploaded file.
-- Switch between Asset Manager maintenance KPIs and Insurer risk review KPIs.
+- Compare buildings, common defect categories, urgent findings, and risk review scores.
+- Search all in-scope reports for conditions such as water infiltration.
 - Confirm or reject extracted defects in the UI.
 - Explain the rule-based review priority score.
 
@@ -64,6 +62,8 @@ local Ollama structured extraction / optional OpenAI / deterministic fallback
       |
       v
 SQLite defect register --> transparent risk rules --> Streamlit review UI
+                         |
+                         +------> portfolio aggregations and cross-report search
 ```
 
 SQLite is the source of truth. FTS5 replaces a vector database for this MVP because
@@ -89,7 +89,18 @@ cp .env.example .env
 streamlit run app.py
 ```
 
-Upload `data/sample_condition_report.txt` for a quick demo.
+Upload `data/sample_condition_report.txt` for a quick single-report demo. Use
+`data/public_report_sources.csv` as a reproducible evaluation corpus for portfolio
+testing.
+
+Download a small subset of the direct public reports:
+
+```bash
+python -m building_risk.sources --limit 3
+```
+
+The PDFs are written to `data/public_reports/`, which is ignored by Git. Upload them
+through the app and use the report filename as the initial building identity.
 
 The default `AI_PROVIDER=ollama` processes report text locally through Ollama's
 `/api/chat` endpoint. Ollama receives a Pydantic JSON Schema for defect extraction,
@@ -111,23 +122,28 @@ back to the deterministic extractor so the review workflow remains usable.
 
 ## Data Sources
 
-The committed sample is synthetic so the repository remains small, safe, and
-reproducible. It is designed to resemble common condition assessment observations,
-but it is not an engineering report.
+The committed sample is synthetic so the repository remains small and safe. It is
+designed to resemble common condition assessment observations, but it is not an
+engineering report.
 
-Useful public documents for manual evaluation include:
+The repository also includes `data/public_report_sources.csv`, a reproducible manifest
+of public building-level reports and report collections. It records the public source
+page separately from direct PDF download URLs so the collection step is auditable.
+The strongest sources are:
 
-- [US Forest Service: condition assessment of wood members in a historic building](https://research.fs.usda.gov/treesearch/67610)
-- [US Forest Service: condition assessment of the Northern Climatic Research House](https://research.fs.usda.gov/treesearch/68712)
-- [ICC Existing Building Condition Assessment Guide draft](https://www.iccsafe.org/wp-content/uploads/Existing_Bldg_Insp_Guide_Public_Comment_Draft_24_03-11.pdf)
+- [Town of Exeter Facility Conditions Assessment Reports 2023](https://www.exeternh.gov/publicworks/facility-conditions-assessment-reports-2023)
+- [Richmond Public Schools Facilities Condition Assessments](https://www.rvaschools.net/operating-office/facility-services/school-design-updates/facilities-conditions-assessments)
+- [Texas Department of Housing and Community Affairs Property Condition Assessment](https://www.tdhca.state.tx.us/property-for-sale/docs/ROFR-Canterbury-Crossing/94067_Property-Condition-Assessment.pdf)
+- [U.S. Army ERDC Roof Condition Index Survey](https://erdc-library.erdc.dren.mil/items/81b728f7-8024-4ef8-e053-411ac80adeb3/full)
 
 These sources were selected because they are public, technically relevant, and
-contain the kind of condition observations or assessment context the product is
-intended to structure. Their content is not redistributed in this repository.
+contain condition observations, recommendations, cost context, or building-level
+comparisons that the product is intended to structure. Their content is not
+redistributed in this repository.
 
 ## Technical Decisions and Trade-offs
 
-- **Streamlit instead of React:** faster delivery of a usable inspector workflow.
+- **Streamlit instead of React:** faster delivery of a usable Asset Manager dashboard.
   A production UI would likely be React with a separate API.
 - **SQLite instead of a data platform:** appropriate for one-user MVP scale and easy
   to inspect during review.
@@ -140,8 +156,12 @@ intended to structure. Their content is not redistributed in this repository.
   stored for review but are not assigned a misleading building risk score.
 - **Original file stored in SQLite:** the MVP can synchronize extracted page text and
   summaries with the uploaded PDF or text file without a separate object store.
-- **Role-specific views over shared findings:** asset managers and insurers see
-  different KPIs without duplicating extraction logic or changing source evidence.
+- **Asset Manager workflow:** portfolio overview, building comparison, report analysis,
+  uploads, and assistant queries all reuse the same structured findings.
+- **SQL portfolio intelligence:** cross-building KPIs come from structured,
+  inspectable queries rather than an LLM-generated answer.
+- **Manifest-driven public data collection:** a small downloader makes the evaluation
+  corpus reproducible without committing third-party PDFs to the repository.
 - **Structured LLM output plus validation:** source quotes are accepted only when
   they occur on the claimed page, reducing unsupported extractions.
 - **Rules for priority scoring:** the score is explainable and testable. It is a
@@ -157,8 +177,7 @@ overstate severity. Report wording alone may not contain enough information to j
 risk. Inspectors must review the source evidence and can confirm or reject each
 extraction. Answers are limited to retrieved report text and should not be treated as
 professional advice. Local model quality and latency depend on the selected Ollama
-model and the reviewer's RAM, CPU, and GPU. The insurer view is not a prediction of
-loss probability and must not be used as an underwriting decision.
+model and the reviewer's RAM, CPU, and GPU.
 
 ## Evaluation Plan
 
@@ -170,6 +189,7 @@ location, action, page, and evidence quote. Measure:
 - severity agreement with inspectors;
 - retrieval recall for representative questions;
 - correction rate and review time saved.
+- portfolio query correctness against expected building rankings and defect counts.
 
 The tests in this repository cover the deterministic pipeline, bounded risk score,
 and storage workflow. They are not a model-quality evaluation.
@@ -182,6 +202,7 @@ Keep tomorrow:
 - evidence-first review workflow;
 - SQLite schema as a prototype of the domain model;
 - transparent scoring interface and human review status.
+- deterministic portfolio aggregations over structured defects.
 
 Replace before production:
 
@@ -189,15 +210,15 @@ Replace before production:
 - rule-only fallback extraction;
 - reliance on a single unbenchmarked LLM provider or model;
 - process-local report processing;
-- report-level FTS-only retrieval;
+- FTS-only retrieval;
 - local file database and environment-based secrets.
 
 ## Three-Month Direction
 
 The next version would add asynchronous ingestion, OCR with page coordinates,
 side-by-side PDF evidence highlighting, role-based access, inspector corrections as
-evaluation data, hybrid retrieval, a building entity, historical report linkage,
-portfolio-level defect trends, recurring defect analysis, and an API-backed React
+evaluation data, hybrid retrieval, richer building metadata, historical report
+linkage, recurring defect analysis, cost normalization, and an API-backed React
 interface. Any automated severity or compliance feature would be developed with
 inspectors and validated against a labeled benchmark.
 
@@ -206,7 +227,7 @@ inspectors and validated against a labeled benchmark.
 ```text
 app.py                 Streamlit product UI
 building_risk/         pipeline, AI logic, risk rules, models, and storage
-data/                  synthetic demo report; runtime SQLite database is ignored
+data/                  synthetic demo report and public source manifest
 tests/                 focused unit and workflow tests
 ```
 

@@ -1,8 +1,6 @@
 import json
-from pathlib import Path
 
 from building_risk import ai
-from building_risk.db import Database
 from building_risk.models import Page
 
 
@@ -82,30 +80,3 @@ def test_page_summary_is_limited_to_five_bullets():
     assert limited.count("\n") == 4
     assert "Point 5" in limited
     assert "Point 6" not in limited
-
-
-def test_answer_uses_selected_role_as_perspective(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("AI_PROVIDER", "ollama")
-    captured = {}
-
-    def fake_chat(**kwargs):
-        captured["messages"] = kwargs["messages"]
-        return "Prioritize the roof repair [PAGE 1]."
-
-    monkeypatch.setattr(ai, "_ollama_chat", fake_chat)
-    db = Database(tmp_path / "test.db")
-    db.initialize()
-    report_id = db.create_report(
-        "report.txt",
-        [Page(page_number=1, text="Water infiltration was observed on the roof.")],
-    )
-
-    answer = ai.answer_question(
-        "What roof issue should be prioritized?",
-        report_id,
-        db,
-        perspective="Asset Manager",
-    )
-
-    assert "Asset Manager" in captured["messages"][0]["content"]
-    assert answer.citations[0].page == 1

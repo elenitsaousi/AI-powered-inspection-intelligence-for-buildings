@@ -4,4 +4,4 @@ __pycache__/
 .pytest_cache/
 *.pyc
 data/building_risk.db
-
+data/public_reports/

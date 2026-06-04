@@ -24,6 +24,15 @@ def test_classify_inspection_report():
     assert classification.suitability == "inspection_report"
 
 
+def test_classify_facility_condition_assessment():
+    pages = extract_pages(
+        "report.txt",
+        b"Facility Condition Assessment prepared for a public building.",
+    )
+
+    assert classify_document(pages).suitability == "inspection_report"
+
+
 def test_classify_grant_proposal_as_out_of_scope():
     pages = extract_pages(
         "proposal.txt",

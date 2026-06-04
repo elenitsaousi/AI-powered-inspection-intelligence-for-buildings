@@ -6,8 +6,7 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from building_risk.db import Database
-from building_risk.models import Answer, Citation, Defect, DefectList, Page
+from building_risk.models import Defect, DefectList, Page
 
 DEFECT_PATTERNS = {
     "structural_crack": ("crack", "fracture"),
@@ -28,11 +27,6 @@ EXTRACTION_INSTRUCTIONS = (
     "Extract only explicitly stated building defects. Preserve a short verbatim "
     "source quote, page number, location, recommended action, and cautious severity. "
     "Do not invent missing facts."
-)
-
-ANSWER_INSTRUCTIONS = (
-    "Answer only from the supplied report evidence. Cite pages in square brackets, "
-    "state uncertainty, and do not make compliance determinations."
 )
 
 SUMMARY_INSTRUCTIONS = (
@@ -190,45 +184,6 @@ def _recommended_action(category: str) -> str:
     }.get(category, "Review during the next inspection.")
 
 
-def answer_question(
-    question: str, report_id: int, db: Database, perspective: str | None = None
-) -> Answer:
-    pages = db.search_pages(report_id, question)
-    if not pages:
-        return Answer(
-            text="I could not find evidence in this report to answer that question.",
-            citations=[],
-        )
-    citations = [
-        Citation(page=row["page_number"], quote=_best_quote(row["text"], question))
-        for row in pages
-    ]
-    perspective_instruction = (
-        f" Frame the answer for a {perspective}, while preserving the same evidence "
-        "and limitations."
-        if perspective
-        else ""
-    )
-    provider = get_ai_provider()
-    if provider == "ollama":
-        try:
-            return _answer_with_ollama(question, citations, perspective_instruction)
-        except Exception:
-            pass
-    elif provider == "openai" and os.getenv("OPENAI_API_KEY"):
-        try:
-            return _answer_with_openai(question, citations, perspective_instruction)
-        except Exception:
-            pass
-    return Answer(
-        text=(
-            "The report contains relevant evidence on the cited page(s). Review these "
-            "passages before making a technical decision."
-        ),
-        citations=citations,
-    )
-
-
 def summarize_page(page: Page) -> str:
     provider = get_ai_provider()
     if provider == "ollama":
@@ -280,40 +235,6 @@ def _summarize_with_rules(text: str) -> str:
     return "\n".join(f"- {sentence[:300]}" for sentence in sentences[:4])
 
 
-def _answer_with_ollama(
-    question: str, citations: list[Citation], perspective_instruction: str = ""
-) -> Answer:
-    context = _citation_context(citations)
-    content = _ollama_chat(
-        messages=[
-            {
-                "role": "system",
-                "content": ANSWER_INSTRUCTIONS + perspective_instruction,
-            },
-            {"role": "user", "content": f"Question: {question}\n\nEvidence:\n{context}"},
-        ]
-    )
-    return Answer(text=content, citations=citations)
-
-
-def _answer_with_openai(
-    question: str, citations: list[Citation], perspective_instruction: str = ""
-) -> Answer:
-    from openai import OpenAI
-
-    context = _citation_context(citations)
-    response = OpenAI().responses.create(
-        model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        instructions=ANSWER_INSTRUCTIONS + perspective_instruction,
-        input=f"Question: {question}\n\nEvidence:\n{context}",
-    )
-    return Answer(text=response.output_text, citations=citations)
-
-
-def _citation_context(citations: list[Citation]) -> str:
-    return "\n\n".join(f"[PAGE {item.page}] {item.quote}" for item in citations)
-
-
 def _ollama_chat(
     messages: list[dict[str, str]], response_format: dict | None = None
 ) -> str:
@@ -344,14 +265,3 @@ def _ollama_chat(
     if not content:
         raise RuntimeError("Ollama returned an empty response.")
     return content
-
-
-def _best_quote(text: str, question: str) -> str:
-    terms = {term.lower() for term in question.split() if len(term) > 3}
-    sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
-    ranked = sorted(
-        (sentence.strip() for sentence in sentences if sentence.strip()),
-        key=lambda sentence: sum(term in sentence.lower() for term in terms),
-        reverse=True,
-    )
-    return ranked[0][:500] if ranked else text[:500]

@@ -9,9 +9,12 @@ from building_risk.models import DocumentClassification, Page
 
 INSPECTION_SIGNALS = (
     "building condition assessment",
+    "facility condition assessment",
+    "property condition assessment",
     "condition assessment report",
     "inspection report",
     "defect report",
+    "roof condition",
     "site inspection",
     "visual inspection",
     "defects observed",

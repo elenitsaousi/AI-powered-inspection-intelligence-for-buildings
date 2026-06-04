@@ -46,13 +46,3 @@ class RiskAssessment(BaseModel):
     priority: Severity
     summary: str
     reasons: list[str]
-
-
-class Citation(BaseModel):
-    page: int
-    quote: str
-
-
-class Answer(BaseModel):
-    text: str
-    citations: list[Citation]

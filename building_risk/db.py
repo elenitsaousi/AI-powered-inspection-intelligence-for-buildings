@@ -25,6 +25,7 @@ class Database:
                 CREATE TABLE IF NOT EXISTS reports (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
+                    building_name TEXT NOT NULL DEFAULT '',
                     suitability TEXT NOT NULL DEFAULT 'uncertain',
                     suitability_reason TEXT NOT NULL DEFAULT '',
                     media_type TEXT NOT NULL DEFAULT '',
@@ -65,6 +66,7 @@ class Database:
                 """
             )
             self._ensure_report_classification_columns(connection)
+            self._ensure_building_name_column(connection)
             self._ensure_original_file_columns(connection)
             self._ensure_page_summary_column(connection)
 
@@ -85,6 +87,19 @@ class Database:
                 "ALTER TABLE reports ADD COLUMN suitability_reason TEXT NOT NULL "
                 "DEFAULT ''"
             )
+
+    def _ensure_building_name_column(self, connection: sqlite3.Connection) -> None:
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(reports)").fetchall()
+        }
+        if "building_name" not in columns:
+            connection.execute(
+                "ALTER TABLE reports ADD COLUMN building_name TEXT NOT NULL DEFAULT ''"
+            )
+        connection.execute(
+            "UPDATE reports SET building_name = name WHERE building_name = ''"
+        )
 
     def _ensure_original_file_columns(self, connection: sqlite3.Connection) -> None:
         columns = {
@@ -113,6 +128,7 @@ class Database:
         classification: DocumentClassification | None = None,
         original_content: bytes | None = None,
         media_type: str = "",
+        building_name: str = "",
     ) -> int:
         classification = classification or DocumentClassification(
             suitability="uncertain", reason=""
@@ -120,10 +136,12 @@ class Database:
         with self.connect() as connection:
             cursor = connection.execute(
                 "INSERT INTO reports("
-                "name, suitability, suitability_reason, media_type, original_content"
-                ") VALUES (?, ?, ?, ?, ?)",
+                "name, building_name, suitability, suitability_reason, media_type, "
+                "original_content"
+                ") VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     name,
+                    building_name or Path(name).stem,
                     classification.suitability,
                     classification.reason,
                     media_type,
@@ -257,19 +275,101 @@ class Database:
                 "UPDATE defects SET review_status = ? WHERE id = ?", (status, defect_id)
             )
 
-    def search_pages(self, report_id: int, query: str, limit: int = 4) -> list[sqlite3.Row]:
-        terms = [term for term in query.replace("?", "").split() if len(term) > 2]
-        fts_query = " OR ".join(f'"{term}"' for term in terms)
-        if not fts_query:
-            return self.list_pages(report_id)[:limit]
+    def portfolio_overview(self) -> dict[str, int]:
+        with self.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    COUNT(DISTINCT r.id) AS reports,
+                    COUNT(DISTINCT r.building_name) AS buildings,
+                    COUNT(DISTINCT CASE
+                        WHEN d.review_status != 'rejected' THEN d.id END
+                    ) AS open_findings,
+                    COUNT(DISTINCT CASE
+                        WHEN d.review_status != 'rejected'
+                        AND d.severity IN ('high', 'critical') THEN d.id END
+                    ) AS urgent_findings
+                FROM reports r
+                LEFT JOIN defects d ON d.report_id = r.id
+                WHERE r.suitability != 'out_of_scope'
+                """
+            ).fetchone()
+        return dict(row)
+
+    def portfolio_building_ranking(self) -> list[sqlite3.Row]:
         with self.connect() as connection:
             return connection.execute(
                 """
-                SELECT page_number, text
-                FROM report_pages_fts
-                WHERE report_pages_fts MATCH ? AND report_id = ?
-                ORDER BY rank
+                SELECT
+                    r.building_name,
+                    COUNT(DISTINCT r.id) AS reports,
+                    MAX(COALESCE(a.score, 0)) AS risk_score,
+                    COUNT(DISTINCT CASE
+                        WHEN d.review_status != 'rejected' THEN d.id END
+                    ) AS open_findings,
+                    COUNT(DISTINCT CASE
+                        WHEN d.review_status != 'rejected'
+                        AND d.severity IN ('high', 'critical') THEN d.id END
+                    ) AS urgent_findings
+                FROM reports r
+                LEFT JOIN risk_assessments a ON a.report_id = r.id
+                LEFT JOIN defects d ON d.report_id = r.id
+                WHERE r.suitability != 'out_of_scope'
+                GROUP BY r.building_name
+                ORDER BY risk_score DESC, urgent_findings DESC, r.building_name
+                """
+            ).fetchall()
+
+    def portfolio_common_defects(self) -> list[sqlite3.Row]:
+        with self.connect() as connection:
+            return connection.execute(
+                """
+                SELECT
+                    d.category,
+                    COUNT(*) AS findings,
+                    COUNT(DISTINCT r.building_name) AS buildings
+                FROM defects d
+                JOIN reports r ON r.id = d.report_id
+                WHERE d.review_status != 'rejected'
+                AND r.suitability != 'out_of_scope'
+                GROUP BY d.category
+                ORDER BY findings DESC, d.category
+                """
+            ).fetchall()
+
+    def portfolio_signal_counts(self) -> dict[str, int]:
+        with self.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    COUNT(CASE WHEN d.category IN (
+                        'structural_crack', 'corrosion', 'concrete_spalling'
+                    ) THEN 1 END) AS structural,
+                    COUNT(CASE WHEN d.category = 'water_ingress' THEN 1 END) AS water,
+                    COUNT(CASE WHEN d.category = 'fire_safety' THEN 1 END) AS fire
+                FROM defects d
+                JOIN reports r ON r.id = d.report_id
+                WHERE d.review_status != 'rejected'
+                AND r.suitability != 'out_of_scope'
+                """
+            ).fetchone()
+        return dict(row)
+
+    def portfolio_search_reports(self, query: str, limit: int = 20) -> list[sqlite3.Row]:
+        terms = [term for term in query.replace("?", "").split() if len(term) > 2]
+        fts_query = " OR ".join(f'"{term}"' for term in terms)
+        if not fts_query:
+            return []
+        with self.connect() as connection:
+            return connection.execute(
+                """
+                SELECT DISTINCT r.id, r.building_name, r.name
+                FROM report_pages_fts f
+                JOIN reports r ON r.id = f.report_id
+                WHERE report_pages_fts MATCH ?
+                AND r.suitability != 'out_of_scope'
+                ORDER BY r.building_name, r.name
                 LIMIT ?
                 """,
-                (fts_query, report_id, limit),
+                (fts_query, limit),
             ).fetchall()
