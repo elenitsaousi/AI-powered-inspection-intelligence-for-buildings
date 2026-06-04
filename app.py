@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import streamlit as st
+from dotenv import load_dotenv
+
+from building_risk.ai import answer_question, extract_defects
+from building_risk.db import Database
+from building_risk.pipeline import extract_pages
+from building_risk.risk import assess_report
+
+load_dotenv()
+
+st.set_page_config(page_title="Building Risk Intelligence", layout="wide")
+
+db = Database(Path(os.getenv("DATABASE_PATH", "data/building_risk.db")))
+db.initialize()
+
+
+def process_report(name: str, content: bytes) -> int:
+    pages = extract_pages(name, content)
+    report_id = db.create_report(name, pages)
+    defects = extract_defects(pages)
+    db.replace_defects(report_id, defects)
+    assessment = assess_report(defects)
+    db.save_assessment(report_id, assessment)
+    return report_id
+
+
+def severity_badge(value: str) -> str:
+    colors = {
+        "low": "#d1fae5",
+        "medium": "#fef3c7",
+        "high": "#fed7aa",
+        "critical": "#fecaca",
+    }
+    return (
+        f"<span style='background:{colors.get(value, '#e5e7eb')};"
+        "padding:0.2rem 0.55rem;border-radius:0.5rem;font-weight:600'>"
+        f"{value.title()}</span>"
+    )
+
+
+st.title("Building Risk Intelligence Assistant")
+st.caption(
+    "Turn technical assessment reports into a traceable defect register and a "
+    "prioritized review queue."
+)
+
+with st.sidebar:
+    st.header("Reports")
+    uploaded = st.file_uploader("Upload a PDF or text report", type=["pdf", "txt"])
+    if uploaded and st.button("Process report", type="primary", use_container_width=True):
+        with st.spinner("Extracting pages, defects, and risk signals..."):
+            try:
+                report_id = process_report(uploaded.name, uploaded.getvalue())
+                st.session_state["report_id"] = report_id
+                st.success("Report processed")
+            except Exception as exc:
+                st.error(str(exc))
+
+    reports = db.list_reports()
+    if reports:
+        options = {f"{row['name']} (#{row['id']})": row["id"] for row in reports}
+        labels = list(options)
+        current = st.session_state.get("report_id", options[labels[0]])
+        default_index = next(
+            (index for index, label in enumerate(labels) if options[label] == current), 0
+        )
+        selected = st.selectbox("Open report", labels, index=default_index)
+        st.session_state["report_id"] = options[selected]
+
+report_id = st.session_state.get("report_id")
+if not report_id:
+    st.info(
+        "Upload a report or use `data/sample_condition_report.txt` to explore the demo."
+    )
+    st.stop()
+
+report = db.get_report(report_id)
+defects = db.list_defects(report_id)
+assessment = db.get_assessment(report_id)
+
+summary_tab, defects_tab, review_tab, ask_tab = st.tabs(
+    ["Risk Summary", "Defect Register", "Report Review", "Ask Report"]
+)
+
+with summary_tab:
+    st.subheader(report["name"])
+    if assessment:
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Priority score", f"{assessment['score']}/100")
+        col2.metric("Overall priority", assessment["priority"].title())
+        col3.metric("Defects found", len(defects))
+        st.write(assessment["summary"])
+        st.markdown("**Why this score**")
+        for reason in assessment["reasons"]:
+            st.write(f"- {reason}")
+    st.warning(
+        "This is AI-assisted prioritization for human review, not a compliance or "
+        "safety determination."
+    )
+
+with defects_tab:
+    if not defects:
+        st.info("No defects were extracted from this report.")
+    for defect in defects:
+        with st.expander(
+            f"{defect['category'].replace('_', ' ').title()} · "
+            f"{defect['location']} · {defect['severity'].title()}"
+        ):
+            left, right = st.columns([2, 1])
+            with left:
+                st.write(defect["description"])
+                st.markdown(f"**Recommended action:** {defect['recommended_action']}")
+                st.markdown(
+                    f"**Evidence (page {defect['source_page']}):** "
+                    f"> {defect['source_quote']}"
+                )
+            with right:
+                st.markdown(severity_badge(defect["severity"]), unsafe_allow_html=True)
+                st.write(f"Confidence: {defect['confidence']:.0%}")
+                status = st.selectbox(
+                    "Review status",
+                    ["unreviewed", "confirmed", "rejected"],
+                    index=["unreviewed", "confirmed", "rejected"].index(
+                        defect["review_status"]
+                    ),
+                    key=f"status-{defect['id']}",
+                )
+                if status != defect["review_status"]:
+                    db.update_review_status(defect["id"], status)
+                    st.rerun()
+
+with review_tab:
+    pages = db.list_pages(report_id)
+    page_number = st.selectbox("Page", [page["page_number"] for page in pages])
+    page = next(page for page in pages if page["page_number"] == page_number)
+    st.text_area("Extracted page text", page["text"], height=500, disabled=True)
+
+with ask_tab:
+    question = st.text_input(
+        "Ask a question",
+        placeholder="Which defects should be reviewed first?",
+    )
+    if question:
+        with st.spinner("Searching report evidence..."):
+            answer = answer_question(question, report_id, db)
+        st.write(answer.text)
+        if answer.citations:
+            st.markdown("**Sources**")
+            for citation in answer.citations:
+                st.write(f"- Page {citation.page}: {citation.quote}")
+

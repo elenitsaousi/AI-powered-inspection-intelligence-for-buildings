@@ -1,0 +1,30 @@
+SYNTHETIC BUILDING CONDITION ASSESSMENT
+Demonstration input for the Building Risk Intelligence Assistant
+
+Property: Riverside Offices
+Inspection date: 15 May 2026
+
+Executive observations
+The building remains operational, but several envelope and durability defects require
+review. This sample is synthetic and is not a professional engineering opinion.
+
+--- PAGE 2 ---
+
+Roof and facade
+Significant water infiltration was observed at the roof membrane near the north
+parapet. Urgent investigation and local repair are recommended before the next period
+of heavy rainfall.
+
+A minor crack was observed on the north facade above the second-floor window. The
+crack appears cosmetic, but it should be monitored during future inspections.
+
+--- PAGE 3 ---
+
+Balconies and external metalwork
+Severe corrosion was identified on the balcony steel connection at the east elevation.
+The affected connection should be reviewed by a qualified engineer and protected from
+further exposure.
+
+Local concrete spalling was observed on the underside of the third-floor balcony.
+Repair is recommended after the reinforcement condition has been assessed.
+
