@@ -27,10 +27,35 @@ def apply_styles() -> None:
     st.markdown(
         """
         <style>
+        :root {
+            color-scheme: light;
+        }
+        [data-testid="stAppViewContainer"],
+        [data-testid="stMain"],
+        .stApp {
+            background: #f7f9fc;
+            color: #172033;
+        }
+        [data-testid="stHeader"] {
+            background: #f7f9fc;
+        }
+        [data-testid="stMain"] p,
+        [data-testid="stMain"] li,
+        [data-testid="stMain"] label,
+        [data-testid="stMain"] span,
+        [data-testid="stMain"] div {
+            color: #172033;
+        }
         [data-testid="stSidebar"] {
             background: linear-gradient(180deg, #071a33 0%, #0b2445 100%);
         }
-        [data-testid="stSidebar"] * { color: #f7fbff; }
+        [data-testid="stSidebar"] *,
+        [data-testid="stSidebar"] p,
+        [data-testid="stSidebar"] span,
+        [data-testid="stSidebar"] label,
+        [data-testid="stSidebar"] div {
+            color: #f7fbff;
+        }
         [data-testid="stSidebar"] [role="radiogroup"] label {
             padding: 0.55rem 0.75rem;
             border-radius: 0.45rem;
@@ -40,15 +65,51 @@ def apply_styles() -> None:
             background: #1559b7;
         }
         [data-testid="stMetric"] {
-            border: 1px solid #e3eaf3;
+            border: 1px solid #d7e0eb;
             border-radius: 0.65rem;
             padding: 1rem;
             background: #ffffff;
-            box-shadow: 0 1px 2px rgba(10, 35, 70, 0.04);
+            box-shadow: 0 2px 6px rgba(10, 35, 70, 0.06);
+        }
+        [data-testid="stMetric"] * {
+            color: #172033 !important;
+        }
+        [data-testid="stMetricLabel"] {
+            color: #52627a !important;
+        }
+        [data-testid="stMetricValue"] {
+            color: #0b1f3a !important;
+            font-weight: 700;
+        }
+        [data-testid="stFileUploaderDropzone"],
+        [data-baseweb="select"] > div,
+        [data-baseweb="input"] > div,
+        [data-baseweb="textarea"] > div {
+            background: #ffffff !important;
+            border-color: #cbd7e6 !important;
+        }
+        [data-testid="stFileUploaderDropzone"] *,
+        [data-baseweb="select"] *,
+        [data-baseweb="input"] *,
+        [data-baseweb="textarea"] * {
+            color: #172033 !important;
+        }
+        [data-testid="stTabs"] button {
+            color: #52627a !important;
+        }
+        [data-testid="stTabs"] button[aria-selected="true"] {
+            color: #1559b7 !important;
+        }
+        [data-testid="stAlert"] {
+            color: #172033;
         }
         .block-container { padding-top: 2rem; max-width: 1500px; }
-        h1, h2, h3 { color: #10233f; }
-        .page-caption { color: #64748b; margin-top: -0.8rem; margin-bottom: 1.5rem; }
+        h1, h2, h3 { color: #0b1f3a !important; }
+        .page-caption {
+            color: #52627a !important;
+            margin-top: -0.8rem;
+            margin-bottom: 1.5rem;
+        }
         .brand-title { font-size: 1.25rem; font-weight: 700; margin-bottom: 0; }
         .brand-subtitle { font-size: 0.72rem; color: #b8c7dc !important; }
         .asset-manager-card {
