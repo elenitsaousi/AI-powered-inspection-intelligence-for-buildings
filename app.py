@@ -8,7 +8,8 @@ from dotenv import load_dotenv
 
 from building_risk.ai import answer_question, extract_defects, get_ai_provider
 from building_risk.db import Database
-from building_risk.pipeline import extract_pages
+from building_risk.models import Page
+from building_risk.pipeline import classify_document, extract_pages
 from building_risk.risk import assess_report
 
 load_dotenv()
@@ -21,11 +22,17 @@ db.initialize()
 
 def process_report(name: str, content: bytes) -> int:
     pages = extract_pages(name, content)
-    report_id = db.create_report(name, pages)
-    defects = extract_defects(pages)
+    classification = classify_document(pages)
+    report_id = db.create_report(name, pages, classification)
+    defects = (
+        extract_defects(pages)
+        if classification.suitability != "out_of_scope"
+        else []
+    )
     db.replace_defects(report_id, defects)
-    assessment = assess_report(defects)
-    db.save_assessment(report_id, assessment)
+    if classification.suitability != "out_of_scope":
+        assessment = assess_report(defects)
+        db.save_assessment(report_id, assessment)
     return report_id
 
 
@@ -81,6 +88,16 @@ if not report_id:
     st.stop()
 
 report = db.get_report(report_id)
+if report["suitability"] == "uncertain" and not report["suitability_reason"]:
+    stored_pages = db.list_pages(report_id)
+    classification = classify_document(
+        [
+            Page(page_number=row["page_number"], text=row["text"])
+            for row in stored_pages
+        ]
+    )
+    db.update_report_classification(report_id, classification)
+    report = db.get_report(report_id)
 defects = db.list_defects(report_id)
 assessment = db.get_assessment(report_id)
 
@@ -90,22 +107,35 @@ summary_tab, defects_tab, review_tab, ask_tab = st.tabs(
 
 with summary_tab:
     st.subheader(report["name"])
-    if assessment:
+    if report["suitability"] == "out_of_scope":
+        col1, col2 = st.columns(2)
+        col1.metric("Document suitability", "Out of scope")
+        col2.metric("Risk assessment", "Not assessed")
+        st.warning(report["suitability_reason"])
+        st.write(
+            "Upload a building inspection report, condition assessment, or defect "
+            "report to generate a defect register."
+        )
+    elif assessment:
         col1, col2, col3 = st.columns(3)
         col1.metric("Priority score", f"{assessment['score']}/100")
         col2.metric("Overall priority", assessment["priority"].title())
         col3.metric("Defects found", len(defects))
+        if report["suitability"] == "uncertain":
+            st.warning(report["suitability_reason"])
         st.write(assessment["summary"])
         st.markdown("**Why this score**")
         for reason in assessment["reasons"]:
             st.write(f"- {reason}")
-    st.warning(
-        "This is AI-assisted prioritization for human review, not a compliance or "
-        "safety determination."
-    )
+        st.warning(
+            "This is AI-assisted prioritization for human review, not a compliance or "
+            "safety determination."
+        )
 
 with defects_tab:
-    if not defects:
+    if report["suitability"] == "out_of_scope":
+        st.info("Defect extraction was skipped because this document is out of scope.")
+    elif not defects:
         st.info("No defects were extracted from this report.")
     for defect in defects:
         with st.expander(

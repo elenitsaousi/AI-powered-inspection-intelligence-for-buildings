@@ -4,7 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from building_risk.models import Defect, Page, RiskAssessment
+from building_risk.models import Defect, DocumentClassification, Page, RiskAssessment
 
 
 class Database:
@@ -25,6 +25,8 @@ class Database:
                 CREATE TABLE IF NOT EXISTS reports (
                     id INTEGER PRIMARY KEY,
                     name TEXT NOT NULL,
+                    suitability TEXT NOT NULL DEFAULT 'uncertain',
+                    suitability_reason TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS report_pages (
@@ -59,10 +61,41 @@ class Database:
                 );
                 """
             )
+            self._ensure_report_classification_columns(connection)
 
-    def create_report(self, name: str, pages: list[Page]) -> int:
+    def _ensure_report_classification_columns(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(reports)").fetchall()
+        }
+        if "suitability" not in columns:
+            connection.execute(
+                "ALTER TABLE reports ADD COLUMN suitability TEXT NOT NULL "
+                "DEFAULT 'uncertain'"
+            )
+        if "suitability_reason" not in columns:
+            connection.execute(
+                "ALTER TABLE reports ADD COLUMN suitability_reason TEXT NOT NULL "
+                "DEFAULT ''"
+            )
+
+    def create_report(
+        self,
+        name: str,
+        pages: list[Page],
+        classification: DocumentClassification | None = None,
+    ) -> int:
+        classification = classification or DocumentClassification(
+            suitability="uncertain", reason=""
+        )
         with self.connect() as connection:
-            cursor = connection.execute("INSERT INTO reports(name) VALUES (?)", (name,))
+            cursor = connection.execute(
+                "INSERT INTO reports(name, suitability, suitability_reason) "
+                "VALUES (?, ?, ?)",
+                (name, classification.suitability, classification.reason),
+            )
             report_id = int(cursor.lastrowid)
             for page in pages:
                 connection.execute(
@@ -130,6 +163,16 @@ class Database:
                 "SELECT * FROM reports WHERE id = ?", (report_id,)
             ).fetchone()
 
+    def update_report_classification(
+        self, report_id: int, classification: DocumentClassification
+    ) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "UPDATE reports SET suitability = ?, suitability_reason = ? "
+                "WHERE id = ?",
+                (classification.suitability, classification.reason, report_id),
+            )
+
     def list_pages(self, report_id: int) -> list[sqlite3.Row]:
         with self.connect() as connection:
             return connection.execute(
@@ -181,4 +224,3 @@ class Database:
                 """,
                 (fts_query, report_id, limit),
             ).fetchall()
-

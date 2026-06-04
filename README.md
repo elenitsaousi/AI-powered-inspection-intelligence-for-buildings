@@ -21,6 +21,7 @@ layer makes that information easier to search, compare, and reuse.
 ## Product Scope
 
 - Upload PDF or UTF-8 text reports.
+- Detect documents that are outside the building inspection domain before extraction.
 - Extract and clean page text.
 - Extract defect category, location, severity, action, page, quote, and confidence.
 - Store reports, pages, defects, review status, and risk assessments in SQLite.
@@ -35,6 +36,10 @@ PDF / text report
       |
       v
 page extraction and cleaning
+      |
+      +------> document suitability classification
+      |                  |
+      |                  +------> skip defect extraction for out-of-scope documents
       |
       +------> SQLite report_pages + FTS5 retrieval
       |
@@ -115,6 +120,8 @@ intended to structure. Their content is not redistributed in this repository.
   confidential inspection reports and does not require API billing.
 - **Explicit provider selection:** OpenAI remains available for accuracy comparison,
   but a local failure never silently sends report data to a cloud provider.
+- **Pre-extraction suitability check:** proposals and administrative documents are
+  stored for review but are not assigned a misleading building risk score.
 - **Structured LLM output plus validation:** source quotes are accepted only when
   they occur on the claimed page, reducing unsupported extractions.
 - **Rules for priority scoring:** the score is explainable and testable. It is a

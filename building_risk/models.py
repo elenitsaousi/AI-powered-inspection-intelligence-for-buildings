@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Severity = Literal["low", "medium", "high", "critical"]
+DocumentSuitability = Literal["inspection_report", "out_of_scope", "uncertain"]
 DefectCategory = Literal[
     "structural_crack",
     "water_ingress",
@@ -18,6 +19,11 @@ DefectCategory = Literal[
 class Page(BaseModel):
     page_number: int
     text: str
+
+
+class DocumentClassification(BaseModel):
+    suitability: DocumentSuitability
+    reason: str
 
 
 class Defect(BaseModel):

@@ -5,7 +5,33 @@ import re
 
 from pypdf import PdfReader
 
-from building_risk.models import Page
+from building_risk.models import DocumentClassification, Page
+
+INSPECTION_SIGNALS = (
+    "building condition assessment",
+    "condition assessment report",
+    "inspection report",
+    "defect report",
+    "site inspection",
+    "visual inspection",
+    "defects observed",
+    "defect observations",
+    "water infiltration",
+    "concrete spalling",
+    "structural crack",
+)
+
+OUT_OF_SCOPE_SIGNALS = (
+    "horizon-msca",
+    "proposal number",
+    "proposal acronym",
+    "model grant agreement",
+    "funding & tenders portal",
+    "type of action",
+    "participants",
+    "budget",
+    "ethics and security",
+)
 
 
 def clean_text(text: str) -> str:
@@ -40,3 +66,32 @@ def extract_pages(filename: str, content: bytes) -> list[Page]:
         )
     return pages
 
+
+def classify_document(pages: list[Page]) -> DocumentClassification:
+    sample = "\n".join(page.text for page in pages[:10]).lower()
+    inspection_hits = [signal for signal in INSPECTION_SIGNALS if signal in sample]
+    out_of_scope_hits = [signal for signal in OUT_OF_SCOPE_SIGNALS if signal in sample]
+
+    if len(out_of_scope_hits) >= 2 and len(out_of_scope_hits) > len(inspection_hits):
+        return DocumentClassification(
+            suitability="out_of_scope",
+            reason=(
+                "This document appears to be a proposal or administrative document, "
+                "not a building inspection or condition assessment report."
+            ),
+        )
+    if len(inspection_hits) >= 1:
+        return DocumentClassification(
+            suitability="inspection_report",
+            reason=(
+                "The document contains building inspection or condition assessment "
+                "language."
+            ),
+        )
+    return DocumentClassification(
+        suitability="uncertain",
+        reason=(
+            "The document type could not be confirmed automatically. Review the "
+            "extracted text and results before relying on the assessment."
+        ),
+    )
