@@ -124,3 +124,24 @@ def test_relevant_pages_prioritize_pca_cost_tables():
     selected = ai._relevant_pages(pages, limit=3)
 
     assert 59 in [page.page_number for page in selected]
+
+
+def test_rules_extract_fca_project_summary_rows(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "rules")
+    page = Page(
+        page_number=3,
+        text=(
+            "Project Summary Construction System Good Fair Poor Action Immediate "
+            "Short Term Over Term Years 1-10\n"
+            "3.1.2 Site Access, Parking, Pavement X Refurbish $16,000 $278,400\n"
+            "3.1.3 Sidewalks, Curbing, Site Steps, and Ramps X X Repair $1,100\n"
+            "3.2.4 Roof Systems X X Replace $47,488\n"
+        ),
+    )
+
+    findings = ai.extract_defects([page])
+
+    assert {finding.category for finding in findings} >= {"site", "roofing"}
+    assert sum(finding.estimated_cost or 0 for finding in findings) == 64_588
+    parking = next(finding for finding in findings if "Parking" in finding.location)
+    assert parking.cost_type == "short_term"

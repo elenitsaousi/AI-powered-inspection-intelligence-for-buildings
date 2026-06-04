@@ -401,10 +401,9 @@ def render_report_analysis(report_id: int) -> None:
     defects = db.list_defects(report_id)
     assessment = db.get_assessment(report_id)
     action_queue = maintenance_action_queue(defects)
-    immediate_cost = sum(
+    identified_cost = sum(
         defect["estimated_cost"] or 0
         for defect in action_queue
-        if defect["cost_type"] == "immediate"
     )
 
     st.title("Report Analysis")
@@ -427,8 +426,8 @@ def render_report_analysis(report_id: int) -> None:
             col2.metric("Maintenance Priority", assessment["priority"].title())
             col3.metric("Detected Findings", len(action_queue))
             col4.metric(
-                "Immediate Repair Cost",
-                format_currency(immediate_cost) if immediate_cost else "Not stated",
+                "Identified Repair Cost",
+                format_currency(identified_cost) if identified_cost else "Not stated",
             )
             st.write(assessment["summary"])
             st.subheader("Recommended Maintenance Order")

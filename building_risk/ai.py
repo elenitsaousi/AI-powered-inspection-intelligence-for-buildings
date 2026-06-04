@@ -63,6 +63,8 @@ RELEVANT_PAGE_SIGNALS = (
     "fair condition",
     "non-compliance",
     "estimated cost",
+    "project summary",
+    "refurbish",
 )
 
 NON_FINDING_SIGNALS = (
@@ -235,6 +237,15 @@ def _extract_with_rules(pages: list[Page]) -> list[Defect]:
             if cost_key not in seen_costs:
                 seen_costs.add(cost_key)
                 defects.append(finding)
+        for finding in _extract_project_summary_findings(page, seen):
+            cost_key = (
+                finding.category,
+                finding.estimated_cost or 0,
+                finding.cost_type,
+            )
+            if cost_key not in seen_costs:
+                seen_costs.add(cost_key)
+                defects.append(finding)
         sentences = re.split(r"(?<=[.!?])\s+|\n+", page.text)
         for sentence in sentences:
             normalized = sentence.lower()
@@ -340,11 +351,68 @@ def _extract_cost_table_findings(
     return findings
 
 
+def _extract_project_summary_findings(
+    page: Page, seen: set[tuple[int, str, str]]
+) -> list[Defect]:
+    normalized_page = page.text.lower()
+    if "project summary" not in normalized_page or not any(
+        signal in normalized_page
+        for signal in ("immediate", "short term", "years 1-10", "capital")
+    ):
+        return []
+
+    findings = []
+    flattened = " ".join(page.text.split())
+    row_pattern = re.compile(
+        r"(\d+(?:\.\d+)+)\s+(.+?)(?=\s+\d+(?:\.\d+)+\s+|\s+Totals\b|$)",
+        re.IGNORECASE,
+    )
+    for match in row_pattern.finditer(flattened):
+        _, row = match.groups()
+        action_match = re.search(
+            r"\b(Repair|Replace|Refurbish)(?:/\s*Refurbish)?\b", row, re.IGNORECASE
+        )
+        if not action_match:
+            continue
+        label = re.sub(
+            r"(?:\s+(?:X|NA))+\s*$", "", row[: action_match.start()]
+        ).strip()
+        action = action_match.group(1)
+        remainder = row[action_match.end() :]
+        amounts = re.findall(r"\$(\d[\d,]*(?:\.\d{1,2})?)", remainder)
+        if not amounts:
+            continue
+        amount = float(amounts[0].replace(",", ""))
+        category = _category_for_label(label)
+        quote = match.group(0).strip()
+        key = (page.page_number, category, quote.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        findings.append(
+            Defect(
+                category=category,
+                description=f"{label} is listed for {action.lower()} in the project summary.",
+                location=label.strip(),
+                severity="high" if amount >= 20_000 else "medium",
+                recommended_action=f"{action.title()} {label.strip()}.",
+                source_page=page.page_number,
+                source_quote=quote,
+                confidence=0.88,
+                estimated_cost=amount,
+                cost_type="short_term" if len(amounts) > 1 else "not_stated",
+            )
+        )
+    return findings
+
+
 def _category_for_label(label: str) -> str:
     normalized = label.lower()
     if "fireproofing" in normalized:
         return "structural"
     if "façade" in normalized or "facade" in normalized:
+        return "building_envelope"
+    if "cladding" in normalized or "door" in normalized or "window" in normalized:
         return "building_envelope"
     if "roof" in normalized:
         return "roofing"
@@ -360,6 +428,10 @@ def _category_for_label(label: str) -> str:
         return "vertical_transportation"
     if "fire" in normalized:
         return "fire_safety"
+    if any(term in normalized for term in ("parking", "pavement", "sidewalk", "curbing")):
+        return "site"
+    if "tenant" in normalized or "finish" in normalized:
+        return "interior"
     return "other"
 
 

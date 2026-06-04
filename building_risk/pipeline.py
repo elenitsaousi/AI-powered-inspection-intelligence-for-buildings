@@ -22,18 +22,46 @@ INSPECTION_SIGNALS = (
     "water infiltration",
     "concrete spalling",
     "structural crack",
+    "capital planning",
+    "capital reserve",
+    "replacement reserve",
+    "immediate repair",
+    "short term repair",
+    "building systems",
+    "property improvements",
+    "remaining useful life",
+    "expected useful life",
+    "opinions of cost",
+    "system descriptions and observations",
 )
 
-OUT_OF_SCOPE_SIGNALS = (
-    "horizon-msca",
-    "proposal number",
-    "proposal acronym",
-    "model grant agreement",
-    "funding & tenders portal",
-    "type of action",
-    "participants",
-    "budget",
-    "ethics and security",
+OUT_OF_SCOPE_DOMAINS = (
+    (
+        "a grant or research funding proposal",
+        (
+            "horizon-msca",
+            "proposal number",
+            "proposal acronym",
+            "model grant agreement",
+            "funding & tenders portal",
+            "ethics and security",
+        ),
+    ),
+    (
+        "an employment or services contract",
+        (
+            "τροποποιηση συμβασης",
+            "σύμβαση ανάθεσης έργου",
+            "εξωτερικός συνεργάτης",
+            "αμοιβή εξωτερικού συνεργάτη",
+            "οι συμβαλλόμενοι",
+            "ειδικος λογαριασμος κονδυλιων ερευνας",
+            "χαροκοπειο πανεπιστημιο",
+            "employment agreement",
+            "services agreement",
+            "compensation payable",
+        ),
+    ),
 )
 
 
@@ -71,30 +99,38 @@ def extract_pages(filename: str, content: bytes) -> list[Page]:
 
 
 def classify_document(pages: list[Page]) -> DocumentClassification:
-    sample = "\n".join(page.text for page in pages[:10]).lower()
+    sample = "\n".join(page.text for page in pages).lower()[:250_000]
     inspection_hits = [signal for signal in INSPECTION_SIGNALS if signal in sample]
-    out_of_scope_hits = [signal for signal in OUT_OF_SCOPE_SIGNALS if signal in sample]
+    out_of_scope_matches = [
+        (domain, [signal for signal in signals if signal in sample])
+        for domain, signals in OUT_OF_SCOPE_DOMAINS
+    ]
+    out_of_scope_matches = [
+        (domain, hits) for domain, hits in out_of_scope_matches if len(hits) >= 2
+    ]
 
-    if len(out_of_scope_hits) >= 2 and len(out_of_scope_hits) > len(inspection_hits):
+    if out_of_scope_matches and not inspection_hits:
+        domain, hits = max(out_of_scope_matches, key=lambda item: len(item[1]))
+        examples = ", ".join(f"“{hit}”" for hit in hits[:3])
         return DocumentClassification(
             suitability="out_of_scope",
             reason=(
-                "This document appears to be a proposal or administrative document, "
-                "not a building inspection or condition assessment report."
+                f"This document does not appear to be a building condition report. "
+                f"It appears to be {domain} because it contains {examples}."
             ),
         )
     if len(inspection_hits) >= 1:
         return DocumentClassification(
             suitability="inspection_report",
             reason=(
-                "The document contains building inspection or condition assessment "
-                "language."
+                "The document contains building condition, inspection, or capital "
+                "planning language."
             ),
         )
     return DocumentClassification(
-        suitability="uncertain",
+        suitability="inspection_report",
         reason=(
-            "The document type could not be confirmed automatically. Review the "
-            "extracted text and results before relying on the assessment."
+            "No clear unrelated-document signals were found, so the document was "
+            "processed for human review."
         ),
     )

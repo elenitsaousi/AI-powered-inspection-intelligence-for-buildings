@@ -45,3 +45,32 @@ def test_classify_grant_proposal_as_out_of_scope():
     classification = classify_document(pages)
 
     assert classification.suitability == "out_of_scope"
+    assert "grant or research funding proposal" in classification.reason
+    assert "proposal number" in classification.reason
+
+
+def test_classify_unknown_document_for_review_instead_of_rejecting():
+    pages = extract_pages(
+        "technical-note.txt",
+        b"Technical observations and measurements recorded during a site visit.",
+    )
+
+    classification = classify_document(pages)
+
+    assert classification.suitability == "inspection_report"
+    assert "processed for human review" in classification.reason
+
+
+def test_classify_services_contract_as_out_of_scope():
+    pages = extract_pages(
+        "contract.txt",
+        (
+            "ΤΡΟΠΟΠΟΙΗΣΗ ΣΥΜΒΑΣΗΣ ΑΝΑΘΕΣΗΣ ΕΡΓΟΥ. "
+            "Η αμοιβή εξωτερικού συνεργάτη τροποποιείται. ΟΙ ΣΥΜΒΑΛΛΟΜΕΝΟΙ."
+        ).encode(),
+    )
+
+    classification = classify_document(pages)
+
+    assert classification.suitability == "out_of_scope"
+    assert "employment or services contract" in classification.reason

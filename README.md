@@ -32,7 +32,8 @@ layer makes that information easier to search, compare, and reuse.
   Reports, and AI Assistant workspaces.
 - Upload PDF or UTF-8 text reports.
 - Assign a building identity so multiple reports become a comparable portfolio.
-- Detect documents that are outside the building inspection domain before extraction.
+- Process documents for review unless strong evidence identifies an unrelated domain,
+  then explain why the document was excluded.
 - Extract and clean page text.
 - Extract condition category, location, severity, action, page, quote, confidence,
   and explicitly stated repair cost.
