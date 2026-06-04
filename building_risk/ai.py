@@ -10,10 +10,20 @@ from building_risk.models import Defect, DefectList, Page
 
 DEFECT_PATTERNS = {
     "structural_crack": ("crack", "fracture"),
+    "structural": ("structural deficiency", "structural damage", "fireproofing"),
     "water_ingress": ("water ingress", "water infiltration", "leak", "damp"),
     "corrosion": ("corrosion", "rust"),
     "concrete_spalling": ("spalling", "delamination"),
-    "fire_safety": ("fire door", "fire stopping", "fire safety"),
+    "fire_safety": ("fire door", "fire stopping", "fire safety", "fire/life-safety"),
+    "building_envelope": ("façade", "facade", "building envelope"),
+    "roofing": ("roof", "roofing"),
+    "mechanical": ("mechanical", "hvac"),
+    "plumbing": ("plumbing",),
+    "electrical": ("electrical",),
+    "vertical_transportation": ("elevator", "lift"),
+    "accessibility": ("ada", "accessibility"),
+    "site": ("parking", "pavement", "sidewalk"),
+    "interior": ("interior finish", "interior finishes"),
 }
 
 SEVERITY_WORDS = {
@@ -24,9 +34,69 @@ SEVERITY_WORDS = {
 }
 
 EXTRACTION_INSTRUCTIONS = (
-    "Extract only explicitly stated building defects. Preserve a short verbatim "
-    "source quote, page number, location, recommended action, and cautious severity. "
-    "Do not invent missing facts."
+    "You extract actionable building condition findings for an asset manager from "
+    "inspection reports, Property Condition Assessments (PCA), Facility Condition "
+    "Assessments (FCA), and specialist reports. Findings include explicitly stated "
+    "defects, physical deficiencies, deferred maintenance, damaged or missing "
+    "components, non-compliance, and recommended repairs or replacements. Include "
+    "estimated immediate, short-term, or capital reserve costs when explicitly "
+    "stated. Preserve a short verbatim source quote and its page number. Use cautious "
+    "severity, use 'Not stated' for missing location, and never invent facts. Do not "
+    "extract generic scope descriptions, definitions, or statements that say no "
+    "deficiency was observed."
+)
+
+RELEVANT_PAGE_SIGNALS = (
+    "physical deficien",
+    "deferred maintenance",
+    "immediate cost",
+    "short term cost",
+    "capital replacement",
+    "reserve schedule",
+    "recommend",
+    "repair",
+    "replace",
+    "damaged",
+    "missing",
+    "defect",
+    "poor condition",
+    "fair condition",
+    "non-compliance",
+    "estimated cost",
+)
+
+NON_FINDING_SIGNALS = (
+    "no concerns",
+    "no deficiencies",
+    "no deficiency",
+    "no significant",
+    "no evidence of",
+    "not observed",
+    "not identified",
+    "appeared to be in good condition",
+    "appear to be in good to fair",
+    "appeared to be in good to fair",
+    "noted to be compliant",
+    "maintained under an annual service",
+)
+
+ACTIONABLE_SIGNALS = (
+    "observed",
+    "identified",
+    "noted",
+    "damaged",
+    "missing",
+    "deficien",
+    "deferred maintenance",
+    "repair",
+    "replace",
+    "recommend",
+    "non-compliance",
+    "noncompliance",
+    "poor condition",
+    "fair condition",
+    "unsafe",
+    "hazard",
 )
 
 SUMMARY_INSTRUCTIONS = (
@@ -44,20 +114,21 @@ def get_ai_provider() -> str:
 
 
 def extract_defects(pages: list[Page]) -> list[Defect]:
+    rules = _extract_with_rules(pages)
     provider = get_ai_provider()
     if provider == "ollama":
         try:
-            return _extract_with_ollama(pages)
+            return _merge_defects(_extract_with_ollama(pages), rules)
         except Exception:
             # The deterministic path keeps the review workflow available if Ollama fails.
             pass
     elif provider == "openai" and os.getenv("OPENAI_API_KEY"):
         try:
-            return _extract_with_openai(pages)
+            return _merge_defects(_extract_with_openai(pages), rules)
         except Exception:
             # The deterministic path keeps the review workflow available if the API fails.
             pass
-    return _extract_with_rules(pages)
+    return rules
 
 
 def _extract_with_ollama(pages: list[Page]) -> list[Defect]:
@@ -99,9 +170,22 @@ def _extract_with_openai(pages: list[Page]) -> list[Defect]:
 
 
 def _report_text(pages: list[Page]) -> str:
-    return "\n\n".join(f"[PAGE {page.page_number}]\n{page.text}" for page in pages)[
-        :100_000
-    ]
+    selected = _relevant_pages(pages)
+    return "\n\n".join(
+        f"[PAGE {page.page_number}]\n{page.text}" for page in selected
+    )[:100_000]
+
+
+def _relevant_pages(pages: list[Page], limit: int = 24) -> list[Page]:
+    scored = []
+    for page in pages:
+        normalized = page.text.lower()
+        score = sum(normalized.count(signal) for signal in RELEVANT_PAGE_SIGNALS)
+        if page.page_number <= 5:
+            score += 2
+        scored.append((score, page.page_number, page))
+    selected = sorted(scored, key=lambda item: (-item[0], item[1]))[:limit]
+    return [item[2] for item in sorted(selected, key=lambda item: item[1])]
 
 
 def _validated_defects(defects: list[Defect], pages: list[Page]) -> list[Defect]:
@@ -118,6 +202,21 @@ def _validated_defects(defects: list[Defect], pages: list[Page]) -> list[Defect]
     return valid
 
 
+def _merge_defects(primary: list[Defect], fallback: list[Defect]) -> list[Defect]:
+    merged: list[Defect] = []
+    seen: set[tuple[int, str, str]] = set()
+    for defect in primary + fallback:
+        key = (
+            defect.source_page,
+            defect.category,
+            _normalize_evidence(defect.source_quote).lower(),
+        )
+        if key not in seen:
+            seen.add(key)
+            merged.append(defect)
+    return merged
+
+
 def _normalize_evidence(text: str) -> str:
     return " ".join(text.split())
 
@@ -125,10 +224,26 @@ def _normalize_evidence(text: str) -> str:
 def _extract_with_rules(pages: list[Page]) -> list[Defect]:
     defects: list[Defect] = []
     seen: set[tuple[int, str, str]] = set()
+    seen_costs: set[tuple[str, float, str]] = set()
     for page in pages:
+        for finding in _extract_cost_table_findings(page, seen):
+            cost_key = (
+                finding.category,
+                finding.estimated_cost or 0,
+                finding.cost_type,
+            )
+            if cost_key not in seen_costs:
+                seen_costs.add(cost_key)
+                defects.append(finding)
         sentences = re.split(r"(?<=[.!?])\s+|\n+", page.text)
         for sentence in sentences:
             normalized = sentence.lower()
+            if any(signal in normalized for signal in NON_FINDING_SIGNALS):
+                continue
+            if "..." in sentence or not any(
+                signal in normalized for signal in ACTIONABLE_SIGNALS
+            ):
+                continue
             category = next(
                 (
                     name
@@ -174,13 +289,97 @@ def _extract_with_rules(pages: list[Page]) -> list[Defect]:
     return defects
 
 
+def _extract_cost_table_findings(
+    page: Page, seen: set[tuple[int, str, str]]
+) -> list[Defect]:
+    normalized_page = page.text.lower()
+    if not any(
+        signal in normalized_page
+        for signal in ("physical deficien", "deferred maintenance", "immediate costs")
+    ):
+        return []
+
+    findings = []
+    row_pattern = re.compile(
+        r"^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ /&()\-]+?)\s+\d[\d,]*(?:\.\d+)?\s+"
+        r"(?:LS|EA|SF|LF)\s+(.+)$",
+        re.IGNORECASE,
+    )
+    for line in page.text.splitlines():
+        match = row_pattern.match(line.strip())
+        if not match:
+            continue
+        label, remainder = match.groups()
+        amounts = re.findall(r"\$(\d[\d,]*(?:\.\d{1,2})?)", remainder)
+        if not amounts:
+            continue
+        # The first amount is commonly unit cost; the second is the immediate total.
+        amount = amounts[1] if len(amounts) > 1 else amounts[0]
+        comments = re.sub(r"(?:\$\d[\d,]*(?:\.\d{1,2})?\s*)+", "", remainder)
+        category = _category_for_label(label)
+        key = (page.page_number, category, line.strip().lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        seen.add((page.page_number, category, ""))
+        action = comments.strip(" .,-") or _recommended_action(category)
+        findings.append(
+            Defect(
+                category=category,
+                description=f"{label} is listed as a physical deficiency or deferred maintenance item.",
+                location=label.title(),
+                severity="high" if float(amount.replace(",", "")) >= 20_000 else "medium",
+                recommended_action=action,
+                source_page=page.page_number,
+                source_quote=line.strip(),
+                confidence=0.9,
+                estimated_cost=float(amount.replace(",", "")),
+                cost_type="immediate",
+            )
+        )
+    return findings
+
+
+def _category_for_label(label: str) -> str:
+    normalized = label.lower()
+    if "fireproofing" in normalized:
+        return "structural"
+    if "façade" in normalized or "facade" in normalized:
+        return "building_envelope"
+    if "roof" in normalized:
+        return "roofing"
+    if "mechanical" in normalized:
+        return "mechanical"
+    if "hvac" in normalized:
+        return "mechanical"
+    if "plumbing" in normalized:
+        return "plumbing"
+    if "electrical" in normalized:
+        return "electrical"
+    if "elevator" in normalized:
+        return "vertical_transportation"
+    if "fire" in normalized:
+        return "fire_safety"
+    return "other"
+
+
 def _recommended_action(category: str) -> str:
     return {
         "structural_crack": "Review crack geometry and determine whether monitoring or repair is required.",
+        "structural": "Review the structural deficiency and complete the recommended repair.",
         "water_ingress": "Identify the moisture source and repair the affected envelope element.",
         "corrosion": "Assess section loss, treat corrosion, and protect exposed metal.",
         "concrete_spalling": "Inspect reinforcement condition and repair defective concrete.",
         "fire_safety": "Escalate for fire safety review and remedial action.",
+        "building_envelope": "Review and repair the affected building envelope component.",
+        "roofing": "Inspect the roof system and complete the recommended repair.",
+        "mechanical": "Review the mechanical system and complete the recommended work.",
+        "plumbing": "Review the plumbing system and complete the recommended work.",
+        "electrical": "Review the electrical system and complete the recommended work.",
+        "vertical_transportation": "Review the elevator system and complete the recommended work.",
+        "accessibility": "Review the accessibility deficiency and complete corrective work.",
+        "site": "Review the site deficiency and complete corrective work.",
+        "interior": "Review the interior deficiency and complete corrective work.",
     }.get(category, "Review during the next inspection.")
 
 

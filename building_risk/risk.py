@@ -4,10 +4,20 @@ from building_risk.models import Defect, RiskAssessment
 
 CATEGORY_WEIGHTS = {
     "structural_crack": 28,
+    "structural": 24,
     "corrosion": 18,
     "water_ingress": 14,
     "concrete_spalling": 20,
     "fire_safety": 30,
+    "building_envelope": 12,
+    "roofing": 14,
+    "mechanical": 12,
+    "plumbing": 10,
+    "electrical": 18,
+    "vertical_transportation": 16,
+    "accessibility": 10,
+    "site": 8,
+    "interior": 6,
     "other": 8,
 }
 
@@ -30,8 +40,8 @@ def assess_report(defects: list[Defect]) -> RiskAssessment:
         return RiskAssessment(
             score=0,
             priority="low",
-            summary="No defect signals were extracted. The report still requires human review.",
-            reasons=["No structured defects were identified."],
+            summary="No actionable findings were extracted. The report still requires human review.",
+            reasons=["No structured findings were identified."],
         )
 
     contributions = []
@@ -57,7 +67,7 @@ def assess_report(defects: list[Defect]) -> RiskAssessment:
         for value, defect in top
     ]
     summary = (
-        f"The report contains {len(defects)} extracted defect signal(s) and has been "
+        f"The report contains {len(defects)} extracted finding(s) and has been "
         f"assigned a {priority} review priority. The highest-contributing issues are "
         + ", ".join(defect.category.replace("_", " ") for _, defect in top)
         + "."

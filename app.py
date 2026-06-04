@@ -197,6 +197,10 @@ def priority_name(score: int) -> str:
     return "Low"
 
 
+def format_currency(value: float | int) -> str:
+    return f"${value:,.0f}"
+
+
 def render_table(rows: list[dict], columns: dict[str, str]) -> None:
     if not rows:
         st.info("No data is available yet.")
@@ -280,22 +284,22 @@ def render_overview() -> None:
             st.info("No in-scope reports have been processed yet.")
 
     with right:
-        st.subheader("Most Common Defects")
+        st.subheader("Most Common Findings")
         if common:
             render_defect_bars(common)
             render_table(
                 [
                     {
-                        "Defect": row["category"].replace("_", " ").title(),
+                        "Finding": row["category"].replace("_", " ").title(),
                         "Findings": row["findings"],
                         "Buildings": row["buildings"],
                     }
                     for row in common
                 ],
-                {"Defect": "Defect", "Findings": "Findings", "Buildings": "Buildings"},
+                {"Finding": "Finding", "Findings": "Findings", "Buildings": "Buildings"},
             )
         else:
-            st.info("No structured defects are available yet.")
+            st.info("No structured findings are available yet.")
 
 
 def render_buildings() -> None:
@@ -397,6 +401,11 @@ def render_report_analysis(report_id: int) -> None:
     defects = db.list_defects(report_id)
     assessment = db.get_assessment(report_id)
     action_queue = maintenance_action_queue(defects)
+    immediate_cost = sum(
+        defect["estimated_cost"] or 0
+        for defect in action_queue
+        if defect["cost_type"] == "immediate"
+    )
 
     st.title("Report Analysis")
     st.markdown(
@@ -409,14 +418,18 @@ def render_report_analysis(report_id: int) -> None:
         return
 
     summary_tab, defects_tab, review_tab, raw_tab = st.tabs(
-        ["Executive Summary", "Detected Defects", "Report Review", "Raw Text"]
+        ["Executive Summary", "Detected Findings", "Report Review", "Raw Text"]
     )
     with summary_tab:
         if assessment:
-            col1, col2, col3 = st.columns(3)
+            col1, col2, col3, col4 = st.columns(4)
             col1.metric("Overall Risk Score", f"{assessment['score']}/100")
             col2.metric("Maintenance Priority", assessment["priority"].title())
-            col3.metric("Detected Defects", len(action_queue))
+            col3.metric("Detected Findings", len(action_queue))
+            col4.metric(
+                "Immediate Repair Cost",
+                format_currency(immediate_cost) if immediate_cost else "Not stated",
+            )
             st.write(assessment["summary"])
             st.subheader("Recommended Maintenance Order")
             for index, defect in enumerate(action_queue[:6], start=1):
@@ -431,7 +444,7 @@ def render_report_analysis(report_id: int) -> None:
 
     with defects_tab:
         if not defects:
-            st.info("No defects were extracted from this report.")
+            st.info("No actionable findings were extracted from this report.")
         for defect in action_queue + [
             item for item in defects if item["review_status"] == "rejected"
         ]:
@@ -441,6 +454,11 @@ def render_report_analysis(report_id: int) -> None:
             ):
                 st.write(defect["description"])
                 st.markdown(f"**Recommended action:** {defect['recommended_action']}")
+                if defect["estimated_cost"] is not None:
+                    st.markdown(
+                        f"**Estimated cost:** {format_currency(defect['estimated_cost'])} "
+                        f"({defect['cost_type'].replace('_', ' ')})"
+                    )
                 st.markdown(
                     f"**Evidence (page {defect['source_page']}):** "
                     f"> {defect['source_quote']}"

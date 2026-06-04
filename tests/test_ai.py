@@ -80,3 +80,47 @@ def test_page_summary_is_limited_to_five_bullets():
     assert limited.count("\n") == 4
     assert "Point 5" in limited
     assert "Point 6" not in limited
+
+
+def test_rules_extract_pca_deferred_maintenance_cost_table(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "rules")
+    page = Page(
+        page_number=59,
+        text=(
+            "OPINION OF PROBABLE COSTS TO REMEDY PHYSICAL DEFICIENCIES - "
+            "DEFERRED MAINTENANCE TABLE\n"
+            "ITEM QUANTITY UNIT UNIT COST IMMEDIATE COSTS SHORT TERM COSTS COMMENTS\n"
+            "Structural elements - fireproofing 1 LS $5,000.00 $5,000 "
+            "Spot-repair missing/damaged spray-applied fireproofing on structural steel\n"
+            "Roof 1 LS $2,500.00 $2,500.00 Per Roofing sub-specialist\n"
+            "Mechanical 1 LS $25,000.00 $25,000.00 Per MEP sub-specialist\n"
+            "ESTIMATED COST $52,000 $0"
+        ),
+    )
+
+    findings = ai.extract_defects([page])
+
+    assert {finding.category for finding in findings} >= {
+        "structural",
+        "roofing",
+        "mechanical",
+    }
+    assert sum(finding.estimated_cost or 0 for finding in findings) == 32_500
+    assert all(finding.cost_type == "immediate" for finding in findings)
+
+
+def test_relevant_pages_prioritize_pca_cost_tables():
+    pages = [
+        Page(page_number=number, text="General report appendix text.")
+        for number in range(1, 30)
+    ]
+    pages.append(
+        Page(
+            page_number=59,
+            text="Physical deficiencies deferred maintenance immediate costs repair.",
+        )
+    )
+
+    selected = ai._relevant_pages(pages, limit=3)
+
+    assert 59 in [page.page_number for page in selected]

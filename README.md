@@ -18,7 +18,7 @@ maintenance actions, compare buildings, surface common defect categories, rank
 report-based review priority, and search all in-scope reports. Recurring defects and
 cost trends still require report history and normalized cost data.
 
-The product extracts explicit defects, links every defect to its source page and
+The product extracts explicit condition findings, links every finding to its source page and
 quote, applies a transparent priority score, and supports evidence-backed questions.
 It does **not** make compliance or safety determinations.
 
@@ -34,7 +34,8 @@ layer makes that information easier to search, compare, and reuse.
 - Assign a building identity so multiple reports become a comparable portfolio.
 - Detect documents that are outside the building inspection domain before extraction.
 - Extract and clean page text.
-- Extract defect category, location, severity, action, page, quote, and confidence.
+- Extract condition category, location, severity, action, page, quote, confidence,
+  and explicitly stated repair cost.
 - Store reports, pages, defects, review status, and risk assessments in SQLite.
 - Search report text with SQLite FTS5 and answer questions with citations.
 - Review a selected page with a cached AI summary beside the original uploaded file.
@@ -103,7 +104,7 @@ The PDFs are written to `data/public_reports/`, which is ignored by Git. Upload 
 through the app and use the report filename as the initial building identity.
 
 The default `AI_PROVIDER=ollama` processes report text locally through Ollama's
-`/api/chat` endpoint. Ollama receives a Pydantic JSON Schema for defect extraction,
+`/api/chat` endpoint. Ollama receives a Pydantic JSON Schema for finding extraction,
 and its response is validated before storage. Configure the local endpoint and model
 with `OLLAMA_BASE_URL` and `OLLAMA_MODEL`. See the official
 [Ollama Structured Outputs documentation](https://docs.ollama.com/capabilities/structured-outputs)
@@ -118,7 +119,9 @@ AI_PROVIDER=rules   # no LLM; limited deterministic demo mode
 ```
 
 If the selected LLM is unavailable or returns an invalid response, the app falls
-back to the deterministic extractor so the review workflow remains usable.
+back to the deterministic extractor so the review workflow remains usable. The
+extractor prioritizes summary, recommendation, deferred-maintenance, and cost-table
+pages instead of assuming every PCA, FCA, or inspection report has the same layout.
 
 ## Data Sources
 
@@ -172,7 +175,7 @@ redistributed in this repository.
 
 ## AI Limits
 
-The system can miss defects, merge observations, assign the wrong category, or
+The system can miss findings, merge observations, assign the wrong category, or
 overstate severity. Report wording alone may not contain enough information to judge
 risk. Inspectors must review the source evidence and can confirm or reject each
 extraction. Answers are limited to retrieved report text and should not be treated as

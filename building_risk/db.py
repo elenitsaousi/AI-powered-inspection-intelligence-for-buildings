@@ -54,6 +54,8 @@ class Database:
                     source_page INTEGER NOT NULL,
                     source_quote TEXT NOT NULL,
                     confidence REAL NOT NULL,
+                    estimated_cost REAL,
+                    cost_type TEXT NOT NULL DEFAULT 'not_stated',
                     review_status TEXT NOT NULL DEFAULT 'unreviewed'
                 );
                 CREATE TABLE IF NOT EXISTS risk_assessments (
@@ -69,6 +71,7 @@ class Database:
             self._ensure_building_name_column(connection)
             self._ensure_original_file_columns(connection)
             self._ensure_page_summary_column(connection)
+            self._ensure_defect_cost_columns(connection)
 
     def _ensure_report_classification_columns(
         self, connection: sqlite3.Connection
@@ -121,6 +124,19 @@ class Database:
         if "summary" not in columns:
             connection.execute("ALTER TABLE report_pages ADD COLUMN summary TEXT")
 
+    def _ensure_defect_cost_columns(self, connection: sqlite3.Connection) -> None:
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(defects)").fetchall()
+        }
+        if "estimated_cost" not in columns:
+            connection.execute("ALTER TABLE defects ADD COLUMN estimated_cost REAL")
+        if "cost_type" not in columns:
+            connection.execute(
+                "ALTER TABLE defects ADD COLUMN cost_type TEXT NOT NULL "
+                "DEFAULT 'not_stated'"
+            )
+
     def create_report(
         self,
         name: str,
@@ -167,8 +183,9 @@ class Database:
                 """
                 INSERT INTO defects(
                     report_id, category, description, location, severity,
-                    recommended_action, source_page, source_quote, confidence
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    recommended_action, source_page, source_quote, confidence,
+                    estimated_cost, cost_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -181,6 +198,8 @@ class Database:
                         defect.source_page,
                         defect.source_quote,
                         defect.confidence,
+                        defect.estimated_cost,
+                        defect.cost_type,
                     )
                     for defect in defects
                 ],
