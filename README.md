@@ -3,12 +3,26 @@
 A small inspection intelligence product that turns technical building assessment
 reports into a traceable defect register and a prioritized human review queue.
 
-## Problem and User
+## Problem and Users
 
-Building inspectors spend time reading long condition reports, finding defect
-observations, locating recommendations, and deciding which passages deserve attention
-first. The primary user is a **building inspector** who needs a faster first pass
-without losing the evidence required for a technical decision.
+Asset managers and insurers often receive the same inspection reports, defect
+reports, technical assessments, and maintenance observations, but they use them for
+different decisions.
+
+The primary user is an **asset manager** who needs to prioritize maintenance actions,
+urgent findings, and budget discussions without losing the evidence required for a
+technical decision. The secondary user is an **insurer** who needs a consistent first
+pass over report-based risk drivers before deeper review.
+
+Building inspectors remain an important supporting user because they produce and
+validate the underlying technical findings.
+
+Both views reuse the same evidence-backed defect register. The Asset Manager view
+orders maintenance actions and highlights urgency. The Insurer view highlights
+report-based risk drivers and structural, water, and fire signals. The current MVP is
+report-level: recurring defects, cross-building comparison, loss probability, and
+underwriting recommendations require building identity, report history, and validated
+outcome data.
 
 The product extracts explicit defects, links every defect to its source page and
 quote, applies a transparent priority score, and supports evidence-backed questions.
@@ -27,6 +41,7 @@ layer makes that information easier to search, compare, and reuse.
 - Store reports, pages, defects, review status, and risk assessments in SQLite.
 - Search report text with SQLite FTS5 and answer questions with citations.
 - Review a selected page with a cached AI summary beside the original uploaded file.
+- Switch between Asset Manager maintenance KPIs and Insurer risk review KPIs.
 - Confirm or reject extracted defects in the UI.
 - Explain the rule-based review priority score.
 
@@ -125,6 +140,8 @@ intended to structure. Their content is not redistributed in this repository.
   stored for review but are not assigned a misleading building risk score.
 - **Original file stored in SQLite:** the MVP can synchronize extracted page text and
   summaries with the uploaded PDF or text file without a separate object store.
+- **Role-specific views over shared findings:** asset managers and insurers see
+  different KPIs without duplicating extraction logic or changing source evidence.
 - **Structured LLM output plus validation:** source quotes are accepted only when
   they occur on the claimed page, reducing unsupported extractions.
 - **Rules for priority scoring:** the score is explainable and testable. It is a
@@ -140,7 +157,8 @@ overstate severity. Report wording alone may not contain enough information to j
 risk. Inspectors must review the source evidence and can confirm or reject each
 extraction. Answers are limited to retrieved report text and should not be treated as
 professional advice. Local model quality and latency depend on the selected Ollama
-model and the reviewer's RAM, CPU, and GPU.
+model and the reviewer's RAM, CPU, and GPU. The insurer view is not a prediction of
+loss probability and must not be used as an underwriting decision.
 
 ## Evaluation Plan
 
@@ -178,9 +196,10 @@ Replace before production:
 
 The next version would add asynchronous ingestion, OCR with page coordinates,
 side-by-side PDF evidence highlighting, role-based access, inspector corrections as
-evaluation data, hybrid retrieval, portfolio-level defect trends, and an API-backed
-React interface. Any automated severity or compliance feature would be developed
-with inspectors and validated against a labeled benchmark.
+evaluation data, hybrid retrieval, a building entity, historical report linkage,
+portfolio-level defect trends, recurring defect analysis, and an API-backed React
+interface. Any automated severity or compliance feature would be developed with
+inspectors and validated against a labeled benchmark.
 
 ## Repository Structure
 

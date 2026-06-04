@@ -190,7 +190,9 @@ def _recommended_action(category: str) -> str:
     }.get(category, "Review during the next inspection.")
 
 
-def answer_question(question: str, report_id: int, db: Database) -> Answer:
+def answer_question(
+    question: str, report_id: int, db: Database, perspective: str | None = None
+) -> Answer:
     pages = db.search_pages(report_id, question)
     if not pages:
         return Answer(
@@ -201,15 +203,21 @@ def answer_question(question: str, report_id: int, db: Database) -> Answer:
         Citation(page=row["page_number"], quote=_best_quote(row["text"], question))
         for row in pages
     ]
+    perspective_instruction = (
+        f" Frame the answer for a {perspective}, while preserving the same evidence "
+        "and limitations."
+        if perspective
+        else ""
+    )
     provider = get_ai_provider()
     if provider == "ollama":
         try:
-            return _answer_with_ollama(question, citations)
+            return _answer_with_ollama(question, citations, perspective_instruction)
         except Exception:
             pass
     elif provider == "openai" and os.getenv("OPENAI_API_KEY"):
         try:
-            return _answer_with_openai(question, citations)
+            return _answer_with_openai(question, citations, perspective_instruction)
         except Exception:
             pass
     return Answer(
@@ -272,24 +280,31 @@ def _summarize_with_rules(text: str) -> str:
     return "\n".join(f"- {sentence[:300]}" for sentence in sentences[:4])
 
 
-def _answer_with_ollama(question: str, citations: list[Citation]) -> Answer:
+def _answer_with_ollama(
+    question: str, citations: list[Citation], perspective_instruction: str = ""
+) -> Answer:
     context = _citation_context(citations)
     content = _ollama_chat(
         messages=[
-            {"role": "system", "content": ANSWER_INSTRUCTIONS},
+            {
+                "role": "system",
+                "content": ANSWER_INSTRUCTIONS + perspective_instruction,
+            },
             {"role": "user", "content": f"Question: {question}\n\nEvidence:\n{context}"},
         ]
     )
     return Answer(text=content, citations=citations)
 
 
-def _answer_with_openai(question: str, citations: list[Citation]) -> Answer:
+def _answer_with_openai(
+    question: str, citations: list[Citation], perspective_instruction: str = ""
+) -> Answer:
     from openai import OpenAI
 
     context = _citation_context(citations)
     response = OpenAI().responses.create(
         model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-        instructions=ANSWER_INSTRUCTIONS,
+        instructions=ANSWER_INSTRUCTIONS + perspective_instruction,
         input=f"Question: {question}\n\nEvidence:\n{context}",
     )
     return Answer(text=response.output_text, citations=citations)

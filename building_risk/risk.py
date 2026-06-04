@@ -18,6 +18,19 @@ SEVERITY_MULTIPLIERS = {
     "critical": 2.0,
 }
 
+SEVERITY_ORDER = {
+    "critical": 4,
+    "high": 3,
+    "medium": 2,
+    "low": 1,
+}
+
+INSURER_SIGNAL_CATEGORIES = {
+    "structural": {"structural_crack", "corrosion", "concrete_spalling"},
+    "water": {"water_ingress"},
+    "fire": {"fire_safety"},
+}
+
 
 def assess_report(defects: list[Defect]) -> RiskAssessment:
     if not defects:
@@ -60,3 +73,22 @@ def assess_report(defects: list[Defect]) -> RiskAssessment:
         score=score, priority=priority, summary=summary, reasons=reasons
     )
 
+
+def maintenance_action_queue(defects: list[dict]) -> list[dict]:
+    active = [defect for defect in defects if defect["review_status"] != "rejected"]
+    return sorted(
+        active,
+        key=lambda defect: (
+            SEVERITY_ORDER.get(defect["severity"], 0),
+            defect["confidence"],
+        ),
+        reverse=True,
+    )
+
+
+def insurer_signal_counts(defects: list[dict]) -> dict[str, int]:
+    active = [defect for defect in defects if defect["review_status"] != "rejected"]
+    return {
+        name: sum(defect["category"] in categories for defect in active)
+        for name, categories in INSURER_SIGNAL_CATEGORIES.items()
+    }

@@ -15,9 +15,13 @@ from building_risk.ai import (
     summarize_page,
 )
 from building_risk.db import Database
-from building_risk.models import Page
+from building_risk.models import Defect, Page
 from building_risk.pipeline import classify_document, extract_pages
-from building_risk.risk import assess_report
+from building_risk.risk import (
+    assess_report,
+    insurer_signal_counts,
+    maintenance_action_queue,
+)
 
 load_dotenv()
 
@@ -63,6 +67,14 @@ def severity_badge(value: str) -> str:
     )
 
 
+def active_defect_models(report_id: int) -> list[Defect]:
+    return [
+        Defect.model_validate(dict(defect))
+        for defect in db.list_defects(report_id)
+        if defect["review_status"] != "rejected"
+    ]
+
+
 st.title("Building Risk Intelligence Assistant")
 st.caption(
     "Turn technical assessment reports into a traceable defect register and a "
@@ -72,6 +84,12 @@ st.caption(
 with st.sidebar:
     st.header("Reports")
     st.caption(f"AI provider: `{get_ai_provider()}`")
+    role = st.radio(
+        "View as",
+        ["Asset Manager", "Insurer"],
+        horizontal=True,
+        help="Both roles use the same evidence-backed findings but prioritize different decisions.",
+    )
     uploaded = st.file_uploader("Upload a PDF or text report", type=["pdf", "txt"])
     if uploaded and st.button("Process report", type="primary", use_container_width=True):
         with st.spinner("Extracting pages, defects, and risk signals..."):
@@ -115,9 +133,15 @@ if report["suitability"] == "uncertain" and not report["suitability_reason"]:
     report = db.get_report(report_id)
 defects = db.list_defects(report_id)
 assessment = db.get_assessment(report_id)
+active_defects = [defect for defect in defects if defect["review_status"] != "rejected"]
 
 summary_tab, defects_tab, review_tab, ask_tab = st.tabs(
-    ["Risk Summary", "Defect Register", "Report Review", "Ask Report"]
+    [
+        "Maintenance Summary" if role == "Asset Manager" else "Risk Review",
+        "Maintenance Actions" if role == "Asset Manager" else "Risk Findings",
+        "Report Review",
+        "Ask Report",
+    ]
 )
 
 with summary_tab:
@@ -132,27 +156,64 @@ with summary_tab:
             "report to generate a defect register."
         )
     elif assessment:
-        col1, col2, col3 = st.columns(3)
-        col1.metric("Priority score", f"{assessment['score']}/100")
-        col2.metric("Overall priority", assessment["priority"].title())
-        col3.metric("Defects found", len(defects))
         if report["suitability"] == "uncertain":
             st.warning(report["suitability_reason"])
-        st.write(assessment["summary"])
-        st.markdown("**Why this score**")
-        for reason in assessment["reasons"]:
-            st.write(f"- {reason}")
-        st.warning(
-            "This is AI-assisted prioritization for human review, not a compliance or "
-            "safety determination."
-        )
+        if role == "Asset Manager":
+            action_queue = maintenance_action_queue(defects)
+            urgent_count = sum(
+                defect["severity"] in {"high", "critical"} for defect in action_queue
+            )
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Maintenance priority", assessment["priority"].title())
+            col2.metric("Urgent actions", urgent_count)
+            col3.metric("Open findings", len(action_queue))
+            st.write(
+                "Use this queue to prioritize inspection follow-up and maintenance "
+                "planning from the findings in this report."
+            )
+            st.markdown("**Recommended maintenance order**")
+            if action_queue:
+                for index, defect in enumerate(action_queue[:5], start=1):
+                    st.write(
+                        f"{index}. {defect['recommended_action']} "
+                        f"({defect['location']}, {defect['severity']} severity)"
+                    )
+            else:
+                st.write("- No open maintenance actions were extracted.")
+            st.warning(
+                "Priorities are based on report wording and require technical review "
+                "before budget or intervention decisions."
+            )
+        else:
+            signals = insurer_signal_counts(defects)
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("Risk review score", f"{assessment['score']}/100")
+            col2.metric("Review priority", assessment["priority"].title())
+            col3.metric("Structural signals", signals["structural"])
+            col4.metric("Water / fire signals", signals["water"] + signals["fire"])
+            st.write(assessment["summary"])
+            st.markdown("**Main risk drivers**")
+            for reason in assessment["reasons"]:
+                st.write(f"- {reason}")
+            st.warning(
+                "This is a report-based review priority, not a prediction of loss "
+                "probability, an underwriting decision, or a safety determination."
+            )
 
 with defects_tab:
     if report["suitability"] == "out_of_scope":
         st.info("Defect extraction was skipped because this document is out of scope.")
     elif not defects:
         st.info("No defects were extracted from this report.")
-    for defect in defects:
+    rejected_defects = [
+        defect for defect in defects if defect["review_status"] == "rejected"
+    ]
+    displayed_defects = (
+        maintenance_action_queue(defects) + rejected_defects
+        if role == "Asset Manager"
+        else active_defects + rejected_defects
+    )
+    for defect in displayed_defects:
         with st.expander(
             f"{defect['category'].replace('_', ' ').title()} · "
             f"{defect['location']} · {defect['severity'].title()}"
@@ -168,6 +229,8 @@ with defects_tab:
             with right:
                 st.markdown(severity_badge(defect["severity"]), unsafe_allow_html=True)
                 st.write(f"Confidence: {defect['confidence']:.0%}")
+                if defect["review_status"] == "rejected":
+                    st.caption("Excluded from role-specific KPIs")
                 status = st.selectbox(
                     "Review status",
                     ["unreviewed", "confirmed", "rejected"],
@@ -178,6 +241,9 @@ with defects_tab:
                 )
                 if status != defect["review_status"]:
                     db.update_review_status(defect["id"], status)
+                    db.save_assessment(
+                        report_id, assess_report(active_defect_models(report_id))
+                    )
                     st.rerun()
 
 with review_tab:
@@ -238,11 +304,15 @@ with review_tab:
 with ask_tab:
     question = st.text_input(
         "Ask a question",
-        placeholder="Which defects should be reviewed first?",
+        placeholder=(
+            "Which maintenance actions should be prioritized?"
+            if role == "Asset Manager"
+            else "What are the main report-based risk drivers?"
+        ),
     )
     if question:
         with st.spinner("Searching report evidence..."):
-            answer = answer_question(question, report_id, db)
+            answer = answer_question(question, report_id, db, perspective=role)
         st.write(answer.text)
         if answer.citations:
             st.markdown("**Sources**")
