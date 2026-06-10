@@ -104,6 +104,24 @@ python -m building_risk.sources --limit 3
 The PDFs are written to `data/public_reports/`, which is ignored by Git. Upload them
 through the app and use the report filename as the initial building identity.
 
+## Demo Flow
+
+1. Start the app and upload `data/sample_condition_report.txt`.
+2. Open **Reports** and review the extracted findings, source quotes, and
+   maintenance priority.
+3. Open **Report Review** and select a page to see the AI-assisted page summary next
+   to the original uploaded document.
+4. Upload one or more public FCA/PCA reports from the manifest and compare buildings
+   in **Overview** and **Buildings**.
+5. Ask the **AI Assistant**: "Which buildings require urgent maintenance?" or
+   "Show all reports mentioning water infiltration."
+6. Upload an unrelated document to see the out-of-scope explanation before any risk
+   score is assigned.
+
+For a 2-3 minute video, show one relevant report, one portfolio view, one assistant
+answer, and one rejected out-of-scope document. The intended message is:
+`Report -> structured findings -> evidence -> portfolio prioritization`.
+
 The default `AI_PROVIDER=ollama` processes report text locally through Ollama's
 `/api/chat` endpoint. Ollama receives a Pydantic JSON Schema for finding extraction,
 and its response is validated before storage. Configure the local endpoint and model
@@ -234,6 +252,15 @@ building_risk/         pipeline, AI logic, risk rules, models, and storage
 data/                  synthetic demo report and public source manifest
 tests/                 focused unit and workflow tests
 ```
+
+## Submission Notes
+
+- No confidential SECO data is used.
+- Public PDFs are downloaded reproducibly from `data/public_report_sources.csv` and
+  are intentionally not committed.
+- Local SQLite state, uploaded PDFs, virtual environments, and secrets are ignored.
+- The app defaults to local Ollama. OpenAI is optional and explicit.
+- The product is an MVP decision-support tool, not a compliance or safety authority.
 
 ## Test
 
